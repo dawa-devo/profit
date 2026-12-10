@@ -1,0 +1,14 @@
+const mongoose = require('mongoose');
+
+const calculationSchema = new mongoose.Schema({
+    itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', required: true },
+    itemName: { type: String, required: true },
+    buyingPrice: { type: Number, required: true, min: 0 },
+    purchaseDate: { type: Date, required: true },
+    sellingPrice: { type: Number, required: true, min: 0 },
+    expense: { type: Number, required: true, min: 0 },
+    netProfit: { type: Number, required: true },
+    calculatedAt: { type: Date, default: Date.now }
+});
+
+module.exports = mongoose.model('Calculation', calculationSchema);
