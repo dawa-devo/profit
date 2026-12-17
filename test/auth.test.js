@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 
 process.env.JWT_SECRET = 'test-secret-for-auth-suite-with-more-than-32-characters';
 
@@ -25,6 +26,7 @@ let allowItemLookup = true;
 let savedStartingCapital = 0;
 
 before(async () => {
+    mongoose.connect = async () => mongoose;
     User.exists = async (filter) => filter.username === 'existing' ||
         filter.email === 'taken@example.com' ? { _id: userId } : null;
     User.create = async (user) => {

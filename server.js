@@ -18,6 +18,49 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+let databaseConnectionPromise;
+
+function validateEnvironment() {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+        throw new Error('JWT_SECRET must be set to a secret of at least 32 characters.');
+    }
+
+    if (!process.env.MONGO_URI) {
+        throw new Error('MONGO_URI must be configured.');
+    }
+}
+
+async function connectToDatabase() {
+    validateEnvironment();
+    if (mongoose.connection.readyState === 1) {
+        return mongoose.connection;
+    }
+
+    if (!databaseConnectionPromise) {
+        databaseConnectionPromise = mongoose.connect(process.env.MONGO_URI)
+            .then(() => mongoose.connection)
+            .catch((error) => {
+                databaseConnectionPromise = null;
+                throw error;
+            });
+    }
+    return databaseConnectionPromise;
+}
+
+mongoose.connection.on('disconnected', () => {
+    databaseConnectionPromise = null;
+});
+
+app.use('/api', async (req, res, next) => {
+    try {
+        await connectToDatabase();
+        return next();
+    } catch (error) {
+        console.error('Unable to connect to MongoDB:', error);
+        return res.status(503).json({ message: 'The database is temporarily unavailable.' });
+    }
+});
+
 function publicUser(user) {
     return {
         id: user._id.toString(),
@@ -421,15 +464,7 @@ app.get('/api/calculations', async (req, res) => {
 });
 
 async function startServer() {
-    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-        throw new Error('JWT_SECRET must be set to a secret of at least 32 characters in your .env file.');
-    }
-
-    if (!process.env.MONGO_URI) {
-        throw new Error('MONGO_URI is not set. Add it to your .env file.');
-    }
-
-    await mongoose.connect(process.env.MONGO_URI);
+    await connectToDatabase();
     const port = process.env.PORT || 5000;
     app.listen(port, () => console.log(`Server listening at http://localhost:${port}`));
 }
