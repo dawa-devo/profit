@@ -9,121 +9,224 @@
 <body>
   <main class="container">
     <header class="page-header">
-      <p class="eyebrow">INVENTORY TO INSIGHT</p>
-      <h1>Profit Calculator</h1>
-      <p class="subtitle">Keep item records separate from your on-demand profit calculations.</p>
+      <div>
+        <p class="eyebrow">INVENTORY TO INSIGHT</p>
+        <h1>Profit Calculator</h1>
+        <p class="subtitle">Keep item records separate from your on-demand profit calculations.</p>
+      </div>
+      <div id="sessionControls" class="session-controls hidden">
+        <span id="currentUsername" class="current-username"></span>
+        <button type="button" id="logoutButton" class="button button-outline">Log out</button>
+      </div>
     </header>
 
-    <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+    <section id="authView" class="auth-card card" aria-labelledby="authHeading">
+      <p class="eyebrow">YOUR PRIVATE WORKSPACE</p>
+      <h2 id="authHeading">Login</h2>
+      <p id="authDescription" class="auth-description">Log in to manage your inventory and profit history.</p>
 
-    <div class="workspace">
-      <section class="card" aria-labelledby="registrationHeading">
+      <div class="auth-tabs" role="tablist" aria-label="Account access">
+        <button type="button" id="loginModeButton" class="auth-tab active" role="tab" aria-selected="true">Login</button>
+        <button type="button" id="registerModeButton" class="auth-tab" role="tab" aria-selected="false">Create Account</button>
+      </div>
+
+      <p id="authMessage" class="auth-message hidden" role="alert" aria-live="polite"></p>
+      <form id="authForm">
+        <div class="form-group">
+          <label for="authUsername">Username</label>
+          <input type="text" id="authUsername" name="username" minlength="3" maxlength="30"
+            autocomplete="username" required>
+        </div>
+        <div id="authEmailGroup" class="form-group hidden">
+          <label for="authEmail">Email</label>
+          <input type="email" id="authEmail" name="email" maxlength="254" autocomplete="email" disabled>
+        </div>
+        <div class="form-group">
+          <label for="authPassword">Password</label>
+          <input type="password" id="authPassword" name="password" autocomplete="current-password"
+            required>
+          <small id="passwordHint" class="field-hint hidden">Use at least 8 characters.</small>
+        </div>
+        <button type="submit" id="authSubmit" class="button button-primary">Login</button>
+      </form>
+    </section>
+
+    <div id="dashboardView" class="hidden">
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <section class="card capital-card" aria-labelledby="capitalHeading">
         <div class="section-heading">
-          <span class="step-number">01</span>
+          <span class="step-number">ETB</span>
           <div>
-            <p class="eyebrow">INVENTORY MANAGEMENT</p>
-            <h2 id="registrationHeading">Item Registration</h2>
+            <p class="eyebrow">BUSINESS OVERVIEW</p>
+            <h2 id="capitalHeading">Capital &amp; profit summary</h2>
           </div>
         </div>
-
-        <form id="itemForm">
+        <form id="capitalForm" class="capital-form">
           <div class="form-group">
-            <label for="itemName">Item type / name</label>
-            <input type="text" id="itemName" name="itemName" maxlength="120" placeholder="e.g. Running shoes" required>
+            <label for="startingCapital">Starting capital (ETB)</label>
+            <input type="number" id="startingCapital" name="startingCapital" min="0" step="0.01"
+              placeholder="Enter your starting capital" required>
           </div>
-          <div class="form-group">
-            <label for="buyingPrice">Buying price (ETB)</label>
-            <input type="number" id="buyingPrice" name="buyingPrice" min="0" step="0.01" placeholder="0.00" required>
-          </div>
-          <div class="form-group">
-            <label for="purchaseDate">Purchase date</label>
-            <input type="date" id="purchaseDate" name="purchaseDate" required>
-          </div>
-          <button type="submit" class="button button-primary">Register item</button>
+          <button type="submit" id="saveCapital" class="button button-primary">Save capital</button>
         </form>
+        <div class="capital-summary" aria-live="polite">
+          <div class="summary-metric">
+            <span class="summary-label">Starting capital</span>
+            <strong><span id="startingCapitalSummary">0.00</span> ETB</strong>
+          </div>
+          <div class="summary-metric">
+            <span class="summary-label">Registered item buying cost</span>
+            <strong><span id="inventoryCostSummary">0.00</span> ETB</strong>
+          </div>
+          <div class="summary-metric">
+            <span class="summary-label">Saved calculation net total</span>
+            <strong><span id="savedProfitSummary">0.00</span> ETB</strong>
+          </div>
+        </div>
+      </section>
 
-        <div class="table-container item-list">
-          <h3>Registered items</h3>
+      <div class="workspace">
+        <section class="card" aria-labelledby="registrationHeading">
+          <div class="section-heading">
+            <span class="step-number">01</span>
+            <div>
+              <p class="eyebrow">INVENTORY MANAGEMENT</p>
+              <h2 id="registrationHeading">Item Registration</h2>
+            </div>
+          </div>
+
+          <form id="itemForm">
+            <p class="entry-purpose">What would you like to do with this entry?</p>
+            <div class="form-group">
+              <label for="itemName">Item type / name</label>
+              <input type="text" id="itemName" name="itemName" maxlength="120" placeholder="e.g. Running shoes" required>
+            </div>
+            <div class="form-group">
+              <label for="buyingPrice">Buying price (ETB)</label>
+              <input type="number" id="buyingPrice" name="buyingPrice" min="0" step="0.01" placeholder="0.00" required>
+            </div>
+            <div class="form-group">
+              <label for="purchaseDate">Purchase date</label>
+              <input type="date" id="purchaseDate" name="purchaseDate" required>
+            </div>
+            <div class="entry-actions">
+              <button type="submit" class="button button-primary">Store / Save to inventory</button>
+              <button type="button" id="calculateItemEntry" class="button button-outline">
+                Calculate without saving
+              </button>
+            </div>
+          </form>
+
+          <div class="table-container item-list">
+            <h3>Registered items</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Item</th>
+                  <th scope="col">Buying price</th>
+                  <th scope="col">Purchase date</th>
+                  <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="itemsTableBody"></tbody>
+            </table>
+            <p id="emptyItems" class="empty-state">No items registered yet.</p>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="calculationHeading">
+          <div class="section-heading">
+            <span class="step-number">02</span>
+            <div>
+              <p class="eyebrow">MULTI-ITEM</p>
+              <h2 id="calculationHeading">Calculate a batch</h2>
+            </div>
+          </div>
+
+          <form id="batchForm">
+            <div id="batchItems" class="batch-items"></div>
+            <div class="batch-actions">
+              <button type="button" id="addBatchItem" class="button button-outline">+ Add Item</button>
+              <button type="submit" class="button button-primary">Calculate Total</button>
+            </div>
+          </form>
+
+          <div id="batchResult" class="result-box batch-result hidden" aria-live="polite">
+            <p id="batchResultLabel" class="result-label"></p>
+            <p class="result-amount"><span id="batchNetProfit">0.00</span><span class="currency">ETB</span></p>
+            <div class="batch-totals">
+              <div><span>Total buying cost</span><strong><span id="batchBuyingTotal">0.00</span> ETB</strong></div>
+              <div><span>Total selling revenue</span><strong><span id="batchSellingTotal">0.00</span> ETB</strong></div>
+              <div><span>Total expenses</span><strong><span id="batchExpenseTotal">0.00</span> ETB</strong></div>
+            </div>
+            <button type="button" id="saveBatchCalculation" class="button button-secondary" disabled>
+              Save summary to history
+            </button>
+          </div>
+
+          <details class="quick-calculation">
+            <summary>Calculate one registered item</summary>
+            <form id="calculationForm">
+              <div class="form-group">
+                <label for="calculationItem">Registered item</label>
+                <select id="calculationItem" name="itemId" required>
+                  <option value="">Choose an item</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="calculationBuyingPrice">Buying price (ETB)</label>
+                <input type="text" id="calculationBuyingPrice" placeholder="Select an item" readonly>
+              </div>
+              <div class="form-group">
+                <label for="sellingPrice">Selling price (ETB)</label>
+                <input type="number" id="sellingPrice" name="sellingPrice" min="0" step="0.01" placeholder="0.00" required>
+              </div>
+              <div class="form-group">
+                <label for="expense">Additional expense (ETB)</label>
+                <input type="number" id="expense" name="expense" min="0" step="0.01" value="0" required>
+              </div>
+              <button type="submit" class="button button-primary">Calculate</button>
+            </form>
+
+            <div id="resultBox" class="result-box hidden" aria-live="polite">
+              <p id="resultLabel" class="result-label"></p>
+              <p class="result-amount"><span id="netProfit">0.00</span><span class="currency">ETB</span></p>
+              <p id="resultFormula" class="result-formula"></p>
+              <button type="button" id="saveCalculation" class="button button-secondary" disabled>
+                Save this calculation
+              </button>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <section class="card history-card" aria-labelledby="historyHeading">
+        <div class="section-heading">
+          <span class="step-number">03</span>
+          <div>
+            <p class="eyebrow">SAVED RECORDS</p>
+            <h2 id="historyHeading">Calculation History</h2>
+          </div>
+        </div>
+        <div class="table-container">
           <table>
             <thead>
               <tr>
                 <th scope="col">Item</th>
-                <th scope="col">Buying price</th>
-                <th scope="col">Purchase date</th>
-                <th scope="col"><span class="visually-hidden">Actions</span></th>
+                <th scope="col">Buying cost</th>
+                <th scope="col">Selling revenue</th>
+                <th scope="col">Expense</th>
+                <th scope="col">Net profit / loss</th>
+                <th scope="col">Calculated</th>
               </tr>
             </thead>
-            <tbody id="itemsTableBody"></tbody>
+            <tbody id="calculationsTableBody"></tbody>
           </table>
-          <p id="emptyItems" class="empty-state">No items registered yet.</p>
-        </div>
-      </section>
-
-      <section class="card" aria-labelledby="calculationHeading">
-        <div class="section-heading">
-          <span class="step-number">02</span>
-          <div>
-            <p class="eyebrow">ON-DEMAND</p>
-            <h2 id="calculationHeading">Profit Calculation</h2>
-          </div>
-        </div>
-
-        <form id="calculationForm">
-          <div class="form-group">
-            <label for="calculationItem">Registered item</label>
-            <select id="calculationItem" name="itemId" required>
-              <option value="">Choose an item</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="calculationBuyingPrice">Buying price (ETB)</label>
-            <input type="text" id="calculationBuyingPrice" placeholder="Select an item" readonly>
-          </div>
-          <div class="form-group">
-            <label for="sellingPrice">Selling price (ETB)</label>
-            <input type="number" id="sellingPrice" name="sellingPrice" min="0" step="0.01" placeholder="0.00" required>
-          </div>
-          <div class="form-group">
-            <label for="expense">Additional expense (ETB)</label>
-            <input type="number" id="expense" name="expense" min="0" step="0.01" value="0" required>
-          </div>
-          <button type="submit" class="button button-primary">Calculate</button>
-        </form>
-
-        <div id="resultBox" class="result-box hidden" aria-live="polite">
-          <p id="resultLabel" class="result-label"></p>
-          <p class="result-amount"><span id="netProfit">0.00</span><span class="currency">ETB</span></p>
-          <p id="resultFormula" class="result-formula"></p>
-          <button type="button" id="saveCalculation" class="button button-secondary" disabled>Save this calculation</button>
+          <p id="emptyCalculations" class="empty-state">No saved calculations yet.</p>
         </div>
       </section>
     </div>
-
-    <section class="card history-card" aria-labelledby="historyHeading">
-      <div class="section-heading">
-        <span class="step-number">03</span>
-        <div>
-          <p class="eyebrow">SAVED RECORDS</p>
-          <h2 id="historyHeading">Calculation History</h2>
-        </div>
-      </div>
-      <div class="table-container">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Item</th>
-              <th scope="col">Buying price</th>
-              <th scope="col">Selling price</th>
-              <th scope="col">Expense</th>
-              <th scope="col">Net profit / loss</th>
-              <th scope="col">Calculated</th>
-            </tr>
-          </thead>
-          <tbody id="calculationsTableBody"></tbody>
-        </table>
-        <p id="emptyCalculations" class="empty-state">No saved calculations yet.</p>
-      </div>
-    </section>
   </main>
 
   <script src="script.js"></script>

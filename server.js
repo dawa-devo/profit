@@ -3,14 +3,146 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const Item = require('./models/Item');
 const Calculation = require('./models/Calculation');
+const CalculationSummary = require('./models/CalculationSummary');
+const User = require('./models/User');
+const authenticate = require('./middleware/auth');
 
 const app = express();
+const passwordMinimumLength = 8;
 
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+function publicUser(user) {
+    return {
+        id: user._id.toString(),
+        username: user.username,
+        email: user.email
+    };
+}
+
+function createToken(user) {
+    return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+}
+
+function duplicateAccountResponse(error, res) {
+    if (error.code !== 11000) {
+        return false;
+    }
+
+    const field = Object.keys(error.keyPattern || {})[0] ||
+        (error.message.includes('email') ? 'email' : 'username');
+    const label = field === 'email' ? 'email address' : 'username';
+    res.status(409).json({
+        message: `An account with that ${label} already exists.`,
+        errors: { [field]: `This ${label} is already in use.` }
+    });
+    return true;
+}
+
+app.post('/api/auth/register', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
+    const errors = {};
+
+    if (!username) {
+        errors.username = 'Enter a username.';
+    } else if (username.length < 3 || username.length > 30) {
+        errors.username = 'Username must be between 3 and 30 characters.';
+    }
+
+    if (!email) {
+        errors.email = 'Enter an email address.';
+    } else if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.email = 'Enter a valid email address.';
+    }
+
+    if (!password) {
+        errors.password = 'Enter a password.';
+    } else if (password.length < passwordMinimumLength) {
+        errors.password = `Password must be at least ${passwordMinimumLength} characters.`;
+    } else if (Buffer.byteLength(password, 'utf8') > 72) {
+        errors.password = 'Password must be no more than 72 bytes.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+        return res.status(400).json({ message: 'Please correct the account details.', errors });
+    }
+
+    try {
+        const [existingUsername, existingEmail] = await Promise.all([
+            User.exists({ username }),
+            User.exists({ email })
+        ]);
+        if (existingUsername || existingEmail) {
+            if (existingUsername) {
+                errors.username = 'This username is already in use.';
+            }
+            if (existingEmail) {
+                errors.email = 'This email address is already in use.';
+            }
+            return res.status(409).json({ message: 'An account already uses these details.', errors });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 12);
+        const user = await User.create({ username, email, passwordHash });
+        return res.status(201).json({ token: createToken(user), user: publicUser(user) });
+    } catch (error) {
+        if (duplicateAccountResponse(error, res)) {
+            return undefined;
+        }
+        console.error('Unable to register user:', error);
+        return res.status(500).json({ message: 'Unable to create the account.' });
+    }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
+
+    if (!username || !password) {
+        return res.status(400).json({
+            message: 'Enter your username and password.',
+            errors: {
+                ...(!username ? { username: 'Enter a username.' } : {}),
+                ...(!password ? { password: 'Enter a password.' } : {})
+            }
+        });
+    }
+
+    try {
+        const user = await User.findOne({ username }).select('+passwordHash');
+        if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+            return res.status(401).json({ message: 'Invalid username or password.' });
+        }
+
+        return res.json({ token: createToken(user), user: publicUser(user) });
+    } catch (error) {
+        console.error('Unable to log in user:', error);
+        return res.status(500).json({ message: 'Unable to log in right now.' });
+    }
+});
+
+app.get('/api/auth/me', authenticate, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId).select('_id username email');
+        if (!user) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
+        return res.json({ user: publicUser(user) });
+    } catch (error) {
+        console.error('Unable to load authenticated user:', error);
+        return res.status(500).json({ message: 'Unable to verify the current user.' });
+    }
+});
 
 function parseAmount(value) {
     if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') {
@@ -58,8 +190,50 @@ function parsePurchaseDate(value) {
     return date;
 }
 
+app.use('/api/items', authenticate);
+app.use('/api/calculations', authenticate);
+app.use('/api/capital', authenticate);
+
+app.get('/api/capital', async (req, res) => {
+    try {
+        const user = await User.findById(req.userId).select('_id startingCapital');
+        if (!user) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
+        return res.json({ startingCapital: user.startingCapital });
+    } catch (error) {
+        console.error('Unable to load starting capital:', error);
+        return res.status(500).json({ message: 'Unable to load starting capital.' });
+    }
+});
+
+app.put('/api/capital', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const startingCapital = parseAmount(body.startingCapital);
+    if (startingCapital === null) {
+        return res.status(400).json({
+            message: 'Enter a valid non-negative starting capital amount.',
+            errors: { startingCapital: 'Enter a valid non-negative number. Decimal amounts are supported.' }
+        });
+    }
+
+    try {
+        const user = await User.findByIdAndUpdate(
+            req.userId,
+            { $set: { startingCapital } },
+            { new: true, runValidators: true }
+        ).select('_id startingCapital');
+        if (!user) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
+        return res.json({ startingCapital: user.startingCapital });
+    } catch (error) {
+        console.error('Unable to save starting capital:', error);
+        return res.status(500).json({ message: 'Unable to save starting capital.' });
+    }
+});
+
 app.post('/api/items', async (req, res) => {
-    console.log('[POST /api/items] Request body:', req.body);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { itemName, buyingPrice, purchaseDate } = body;
     const parsedBuyingPrice = parseAmount(buyingPrice);
@@ -83,7 +257,6 @@ app.post('/api/items', async (req, res) => {
     }
 
     if (Object.keys(validationErrors).length > 0) {
-        console.log('[POST /api/items] Invalid fields:', Object.keys(validationErrors).join(', '));
         return res.status(400).json({
             message: 'Please correct the item details below.',
             errors: validationErrors
@@ -92,6 +265,7 @@ app.post('/api/items', async (req, res) => {
 
     try {
         const item = await Item.create({
+            userId: req.userId,
             itemName: trimmedItemName,
             buyingPrice: parsedBuyingPrice,
             purchaseDate: parsedPurchaseDate
@@ -102,7 +276,6 @@ app.post('/api/items', async (req, res) => {
             const modelErrors = Object.fromEntries(
                 Object.entries(error.errors).map(([field, fieldError]) => [field, fieldError.message])
             );
-            console.log('[POST /api/items] Model validation failed:', modelErrors);
             return res.status(400).json({
                 message: 'The item did not pass model validation.',
                 errors: modelErrors
@@ -116,7 +289,7 @@ app.post('/api/items', async (req, res) => {
 
 app.get('/api/items', async (req, res) => {
     try {
-        const items = await Item.find().sort({ createdAt: -1 });
+        const items = await Item.find({ userId: req.userId }).sort({ createdAt: -1 });
         res.json(items);
     } catch (error) {
         console.error('Unable to load items:', error);
@@ -130,7 +303,7 @@ app.delete('/api/items/:id', async (req, res) => {
     }
 
     try {
-        const item = await Item.findByIdAndDelete(req.params.id);
+        const item = await Item.findOneAndDelete({ _id: req.params.id, userId: req.userId });
         if (!item) {
             return res.status(404).json({ message: 'Item not found.' });
         }
@@ -156,7 +329,7 @@ app.post('/api/calculations', async (req, res) => {
     }
 
     try {
-        const item = await Item.findById(itemId);
+        const item = await Item.findOne({ _id: itemId, userId: req.userId });
         if (!item) {
             return res.status(404).json({ message: 'The selected item no longer exists.' });
         }
@@ -167,6 +340,7 @@ app.post('/api/calculations', async (req, res) => {
         }
 
         const calculation = await Calculation.create({
+            userId: req.userId,
             itemId: item._id,
             itemName: item.itemName,
             buyingPrice: item.buyingPrice,
@@ -182,10 +356,64 @@ app.post('/api/calculations', async (req, res) => {
     }
 });
 
+app.post('/api/calculations/batch', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
+        return res.status(400).json({ message: 'Provide between 1 and 100 items to calculate.' });
+    }
+
+    const entries = [];
+    for (const [index, entry] of body.items.entries()) {
+        const itemName = entry && typeof entry.itemName === 'string' ? entry.itemName.trim() : '';
+        const buyingPrice = parseAmount(entry && entry.buyingPrice);
+        const sellingPrice = parseAmount(entry && entry.sellingPrice);
+        const expense = !entry || entry.expense === undefined || entry.expense === null ||
+            entry.expense === '' ? 0 : parseAmount(entry.expense);
+        if (!itemName || itemName.length > 120 || buyingPrice === null ||
+            sellingPrice === null || expense === null) {
+            return res.status(400).json({
+                message: `Enter a name and valid non-negative prices for item ${index + 1}.`
+            });
+        }
+        entries.push({ itemName, buyingPrice, sellingPrice, expense });
+    }
+
+    const totals = entries.reduce((result, entry) => ({
+        totalBuyingCost: result.totalBuyingCost + entry.buyingPrice,
+        totalSellingRevenue: result.totalSellingRevenue + entry.sellingPrice,
+        totalExpense: result.totalExpense + entry.expense
+    }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
+    const netProfit = totals.totalSellingRevenue - totals.totalBuyingCost - totals.totalExpense;
+    if (![...Object.values(totals), netProfit].every(Number.isFinite)) {
+        return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
+    }
+
+    try {
+        const calculationSummary = await CalculationSummary.create({
+            userId: req.userId,
+            items: entries,
+            ...totals,
+            netProfit
+        });
+        return res.status(201).json(calculationSummary);
+    } catch (error) {
+        console.error('Unable to save batch calculation:', error);
+        return res.status(500).json({ message: 'Unable to save the batch calculation.' });
+    }
+});
+
 app.get('/api/calculations', async (req, res) => {
     try {
-        const calculations = await Calculation.find().sort({ calculatedAt: -1 });
-        res.json(calculations);
+        const [calculations, summaries] = await Promise.all([
+            Calculation.find({ userId: req.userId }).sort({ calculatedAt: -1 }),
+            CalculationSummary.find({ userId: req.userId }).sort({ calculatedAt: -1 })
+        ]);
+        const records = [...calculations, ...summaries]
+            .map((calculation) => typeof calculation.toObject === 'function'
+                ? calculation.toObject()
+                : calculation)
+            .sort((left, right) => new Date(right.calculatedAt) - new Date(left.calculatedAt));
+        return res.json(records);
     } catch (error) {
         console.error('Unable to load calculations:', error);
         res.status(500).json({ message: 'Unable to load calculations.' });
@@ -193,6 +421,10 @@ app.get('/api/calculations', async (req, res) => {
 });
 
 async function startServer() {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+        throw new Error('JWT_SECRET must be set to a secret of at least 32 characters in your .env file.');
+    }
+
     if (!process.env.MONGO_URI) {
         throw new Error('MONGO_URI is not set. Add it to your .env file.');
     }
@@ -202,7 +434,11 @@ async function startServer() {
     app.listen(port, () => console.log(`Server listening at http://localhost:${port}`));
 }
 
-startServer().catch((error) => {
-    console.error('Unable to start the server:', error);
-    process.exitCode = 1;
-});
+if (require.main === module) {
+    startServer().catch((error) => {
+        console.error('Unable to start the server:', error);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = app;

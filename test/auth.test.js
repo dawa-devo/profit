@@ -1,0 +1,356 @@
+const assert = require('node:assert/strict');
+const { after, before, test } = require('node:test');
+const bcrypt = require('bcryptjs');
+
+process.env.JWT_SECRET = 'test-secret-for-auth-suite-with-more-than-32-characters';
+
+const app = require('../server');
+const User = require('../models/User');
+const Item = require('../models/Item');
+const Calculation = require('../models/Calculation');
+const CalculationSummary = require('../models/CalculationSummary');
+
+const userId = '507f1f77bcf86cd799439011';
+const itemId = '507f1f77bcf86cd799439012';
+let server;
+let baseUrl;
+let savedUser;
+let savedCreatedItem;
+let savedCreatedCalculation;
+let savedCalculationSummary;
+let savedItemFilter;
+let savedCalculationFilter;
+let savedSummaryFilter;
+let allowItemLookup = true;
+let savedStartingCapital = 0;
+
+before(async () => {
+    User.exists = async (filter) => filter.username === 'existing' ||
+        filter.email === 'taken@example.com' ? { _id: userId } : null;
+    User.create = async (user) => {
+        savedUser = { ...user, _id: userId };
+        return savedUser;
+    };
+    User.findOne = (filter) => ({
+        select: async (fields) => {
+            assert.equal(filter.username, 'existing');
+            assert.equal(fields, '+passwordHash');
+            return savedUser;
+        }
+    });
+    User.findById = (id) => ({
+        select: async (fields) => id === userId
+            ? {
+                _id: userId,
+                username: savedUser.username,
+                email: savedUser.email,
+                ...(fields.includes('startingCapital') ? { startingCapital: savedStartingCapital } : {})
+            }
+            : null
+    });
+    User.findByIdAndUpdate = (id, update) => ({
+        select: async () => {
+            if (id !== userId) {
+                return null;
+            }
+            savedStartingCapital = update.$set.startingCapital;
+            return { _id: userId, startingCapital: savedStartingCapital };
+        }
+    });
+    Item.find = (filter) => {
+        savedItemFilter = filter;
+        return { sort: async () => [] };
+    };
+    Item.create = async (item) => {
+        savedCreatedItem = item;
+        return { ...item, _id: itemId };
+    };
+    Item.findOne = async (filter) => {
+        savedItemFilter = filter;
+        return allowItemLookup && String(filter.userId) === userId
+            ? {
+                _id: itemId,
+                userId,
+                itemName: 'Test item',
+                buyingPrice: 4,
+                purchaseDate: new Date('2026-01-01T00:00:00.000Z')
+            }
+            : null;
+    };
+    Item.findOneAndDelete = async (filter) => {
+        savedItemFilter = filter;
+        return null;
+    };
+    Calculation.find = (filter) => {
+        savedCalculationFilter = filter;
+        return { sort: async () => [] };
+    };
+    Calculation.create = async (calculation) => {
+        savedCreatedCalculation = calculation;
+        return calculation;
+    };
+    CalculationSummary.find = (filter) => {
+        savedSummaryFilter = filter;
+        return { sort: async () => savedCalculationSummary ? [savedCalculationSummary] : [] };
+    };
+    CalculationSummary.create = async (summary) => {
+        savedCalculationSummary = { ...summary, calculatedAt: new Date() };
+        return savedCalculationSummary;
+    };
+
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+    await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+    });
+});
+
+test('signup validates fields, hashes the password, and returns no hash', async () => {
+    const invalidResponse = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: ' ', email: 'not-an-email', password: 'short' })
+    });
+    const invalidBody = await invalidResponse.json();
+    assert.equal(invalidResponse.status, 400);
+    assert.ok(invalidBody.errors.username);
+    assert.ok(invalidBody.errors.email);
+    assert.match(invalidBody.errors.password, /at least 8/);
+
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            username: ' NewUser ',
+            email: ' NewUser@example.com ',
+            password: '  password123  '
+        })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 201);
+    assert.equal(savedUser.username, 'newuser');
+    assert.equal(savedUser.email, 'newuser@example.com');
+    assert.notEqual(savedUser.passwordHash, 'password123');
+    assert.equal(await bcrypt.compare('password123', savedUser.passwordHash), true);
+    assert.deepEqual(Object.keys(body.user).sort(), ['email', 'id', 'username']);
+    assert.ok(body.token);
+});
+
+test('signup reports an existing username clearly', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            username: 'existing',
+            email: 'another@example.com',
+            password: 'password123'
+        })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 409);
+    assert.match(body.errors.username, /already in use/);
+});
+
+test('signup reports an existing email clearly', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            username: 'anotheruser',
+            email: 'taken@example.com',
+            password: 'password123'
+        })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 409);
+    assert.match(body.errors.email, /already in use/);
+});
+
+test('login checks the password and returns basic user info only', async () => {
+    const incorrectResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'existing', password: 'wrong-password' })
+    });
+    assert.equal(incorrectResponse.status, 401);
+
+    const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: ' EXISTING ', password: 'password123' })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(body.user.username, 'newuser');
+    assert.equal(Object.hasOwn(body.user, 'passwordHash'), false);
+    assert.ok(body.token);
+
+    const currentUserResponse = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${body.token}` }
+    });
+    const currentUserBody = await currentUserResponse.json();
+    assert.equal(currentUserResponse.status, 200);
+    assert.equal(currentUserBody.user.username, 'newuser');
+    assert.equal(Object.hasOwn(currentUserBody.user, 'passwordHash'), false);
+});
+
+test('serves the login view before the protected dashboard', async () => {
+    const response = await fetch(baseUrl);
+    const html = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.match(html, /id="authView"/);
+    assert.match(html, /id="dashboardView" class="hidden"/);
+    assert.match(html, /Create Account/);
+});
+
+test('items and calculations require a token and scope queries to its user', async () => {
+    const unauthenticatedResponse = await fetch(`${baseUrl}/api/items`);
+    assert.equal(unauthenticatedResponse.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'existing', password: 'password123' })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const createItemResponse = await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            itemName: 'Test item',
+            buyingPrice: 4,
+            purchaseDate: '2026-01-01'
+        })
+    });
+    assert.equal(createItemResponse.status, 201);
+    assert.equal(String(savedCreatedItem.userId), userId);
+
+    const itemsResponse = await fetch(`${baseUrl}/api/items`, { headers });
+    assert.equal(itemsResponse.status, 200);
+    assert.equal(String(savedItemFilter.userId), userId);
+
+    const calculationsResponse = await fetch(`${baseUrl}/api/calculations`, { headers });
+    assert.equal(calculationsResponse.status, 200);
+    assert.equal(String(savedCalculationFilter.userId), userId);
+
+    const deleteResponse = await fetch(`${baseUrl}/api/items/${itemId}`, {
+        method: 'DELETE',
+        headers
+    });
+    assert.equal(deleteResponse.status, 404);
+    assert.equal(String(savedItemFilter.userId), userId);
+
+    const calculationResponse = await fetch(`${baseUrl}/api/calculations`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemId, sellingPrice: 10, expense: 0 })
+    });
+    assert.equal(calculationResponse.status, 201);
+    assert.equal(String(savedItemFilter.userId), userId);
+    assert.equal(String(savedCreatedCalculation.userId), userId);
+
+    allowItemLookup = false;
+    const foreignItemCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemId, sellingPrice: 10, expense: 0 })
+    });
+    allowItemLookup = true;
+    assert.equal(foreignItemCalculationResponse.status, 404);
+    assert.equal(String(savedItemFilter.userId), userId);
+});
+
+test('starting capital is authenticated, validated, and persisted per user', async () => {
+    const unauthorizedResponse = await fetch(`${baseUrl}/api/capital`);
+    assert.equal(unauthorizedResponse.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'existing', password: 'password123' })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const initialResponse = await fetch(`${baseUrl}/api/capital`, { headers });
+    assert.equal(initialResponse.status, 200);
+    assert.deepEqual(await initialResponse.json(), { startingCapital: 0 });
+
+    const invalidResponse = await fetch(`${baseUrl}/api/capital`, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startingCapital: -1 })
+    });
+    assert.equal(invalidResponse.status, 400);
+
+    const saveResponse = await fetch(`${baseUrl}/api/capital`, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startingCapital: 1234.5 })
+    });
+    assert.equal(saveResponse.status, 200);
+    assert.deepEqual(await saveResponse.json(), { startingCapital: 1234.5 });
+
+    const updatedResponse = await fetch(`${baseUrl}/api/capital`, { headers });
+    assert.deepEqual(await updatedResponse.json(), { startingCapital: 1234.5 });
+});
+
+test('batch calculations validate entries, total values, and save per user', async () => {
+    const unauthorizedResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [] })
+    });
+    assert.equal(unauthorizedResponse.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'existing', password: 'password123' })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const entries = [
+        { itemName: 'Shoes', buyingPrice: 100, sellingPrice: 150, expense: 5 },
+        { itemName: 'Bag', buyingPrice: 50, sellingPrice: 85 }
+    ];
+
+    const invalidResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ items: [{ ...entries[0], buyingPrice: -1 }] })
+    });
+    assert.equal(invalidResponse.status, 400);
+
+    const saveResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ items: entries })
+    });
+    const savedSummary = await saveResponse.json();
+    assert.equal(saveResponse.status, 201);
+    assert.equal(String(savedSummary.userId), userId);
+    assert.equal(savedSummary.totalBuyingCost, 150);
+    assert.equal(savedSummary.totalSellingRevenue, 235);
+    assert.equal(savedSummary.totalExpense, 5);
+    assert.equal(savedSummary.netProfit, 80);
+
+    const historyResponse = await fetch(`${baseUrl}/api/calculations`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    const history = await historyResponse.json();
+    assert.equal(historyResponse.status, 200);
+    assert.ok(history.some((entry) => Array.isArray(entry.items) && entry.netProfit === 80));
+    assert.equal(String(savedSummaryFilter.userId), userId);
+});

@@ -1,3 +1,37 @@
+const authView = document.getElementById('authView');
+const authForm = document.getElementById('authForm');
+const authUsernameInput = document.getElementById('authUsername');
+const authEmailInput = document.getElementById('authEmail');
+const authEmailGroup = document.getElementById('authEmailGroup');
+const authPasswordInput = document.getElementById('authPassword');
+const authHeading = document.getElementById('authHeading');
+const authDescription = document.getElementById('authDescription');
+const authMessage = document.getElementById('authMessage');
+const authSubmit = document.getElementById('authSubmit');
+const passwordHint = document.getElementById('passwordHint');
+const loginModeButton = document.getElementById('loginModeButton');
+const registerModeButton = document.getElementById('registerModeButton');
+const dashboardView = document.getElementById('dashboardView');
+const sessionControls = document.getElementById('sessionControls');
+const currentUsername = document.getElementById('currentUsername');
+const logoutButton = document.getElementById('logoutButton');
+const calculateItemEntryButton = document.getElementById('calculateItemEntry');
+const batchForm = document.getElementById('batchForm');
+const batchItemsContainer = document.getElementById('batchItems');
+const addBatchItemButton = document.getElementById('addBatchItem');
+const batchResult = document.getElementById('batchResult');
+const batchResultLabel = document.getElementById('batchResultLabel');
+const batchNetProfitOutput = document.getElementById('batchNetProfit');
+const batchBuyingTotal = document.getElementById('batchBuyingTotal');
+const batchSellingTotal = document.getElementById('batchSellingTotal');
+const batchExpenseTotal = document.getElementById('batchExpenseTotal');
+const saveBatchCalculationButton = document.getElementById('saveBatchCalculation');
+const capitalForm = document.getElementById('capitalForm');
+const startingCapitalInput = document.getElementById('startingCapital');
+const saveCapitalButton = document.getElementById('saveCapital');
+const startingCapitalSummary = document.getElementById('startingCapitalSummary');
+const inventoryCostSummary = document.getElementById('inventoryCostSummary');
+const savedProfitSummary = document.getElementById('savedProfitSummary');
 const itemForm = document.getElementById('itemForm');
 const calculationForm = document.getElementById('calculationForm');
 const itemNameInput = document.getElementById('itemName');
@@ -18,8 +52,15 @@ const emptyItems = document.getElementById('emptyItems');
 const emptyCalculations = document.getElementById('emptyCalculations');
 const notice = document.getElementById('notice');
 
+const authTokenKey = 'profitCalculatorAuthToken';
+let authToken = localStorage.getItem(authTokenKey);
+let authMode = 'login';
 let items = [];
+let calculations = [];
+let startingCapital = 0;
 let currentCalculation = null;
+let currentBatchCalculation = null;
+let batchRowCount = 0;
 
 function formatMoney(value) {
     return Number(value).toFixed(2);
@@ -42,9 +83,92 @@ function setNotice(message, isError = false) {
     notice.classList.toggle('hidden', !message);
 }
 
-async function requestJson(url, options) {
-    const response = await fetch(url, options);
+function setAuthMessage(message, isError = true) {
+    authMessage.textContent = message;
+    authMessage.classList.toggle('error', isError);
+    authMessage.classList.toggle('hidden', !message);
+}
+
+function setAuthMode(mode) {
+    authMode = mode;
+    const isRegistering = mode === 'register';
+    authHeading.textContent = isRegistering ? 'Create Account' : 'Login';
+    authDescription.textContent = isRegistering
+        ? 'Create an account to keep your inventory and profit history private.'
+        : 'Log in to manage your inventory and profit history.';
+    authSubmit.textContent = isRegistering ? 'Create Account' : 'Login';
+    authEmailGroup.classList.toggle('hidden', !isRegistering);
+    authEmailInput.disabled = !isRegistering;
+    authEmailInput.required = isRegistering;
+    authPasswordInput.minLength = isRegistering ? 8 : 0;
+    authPasswordInput.autocomplete = isRegistering ? 'new-password' : 'current-password';
+    passwordHint.classList.toggle('hidden', !isRegistering);
+    loginModeButton.classList.toggle('active', !isRegistering);
+    registerModeButton.classList.toggle('active', isRegistering);
+    loginModeButton.setAttribute('aria-selected', String(!isRegistering));
+    registerModeButton.setAttribute('aria-selected', String(isRegistering));
+    setAuthMessage('');
+}
+
+function showAuth(message = '') {
+    authView.classList.remove('hidden');
+    dashboardView.classList.add('hidden');
+    sessionControls.classList.add('hidden');
+    setAuthMessage(message);
+}
+
+function showDashboard(user) {
+    authView.classList.add('hidden');
+    dashboardView.classList.remove('hidden');
+    sessionControls.classList.remove('hidden');
+    currentUsername.textContent = user.username;
+    setNotice('');
+}
+
+function clearDashboardData() {
+    items = [];
+    calculations = [];
+    startingCapital = 0;
+    currentCalculation = null;
+    invalidateBatchCalculation();
+    batchItemsContainer.replaceChildren();
+    addBatchItem();
+    capitalForm.reset();
+    renderCapitalSummary();
+    itemForm.reset();
+    calculationForm.reset();
+    purchaseDateInput.value = localDateString();
+    itemsTableBody.replaceChildren();
+    calculationsTableBody.replaceChildren();
+    emptyItems.classList.remove('hidden');
+    emptyCalculations.classList.remove('hidden');
+    calculationItemSelect.replaceChildren(new Option('Choose an item', ''));
+    calculationBuyingPriceInput.value = '';
+    resultBox.classList.add('hidden');
+    saveCalculationButton.disabled = true;
+    setNotice('');
+}
+
+function handleSessionExpired() {
+    authToken = null;
+    localStorage.removeItem(authTokenKey);
+    clearDashboardData();
+    setAuthMode('login');
+    showAuth('Your session has expired. Please log in again.');
+}
+
+async function requestJson(url, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (authToken) {
+        headers.set('Authorization', `Bearer ${authToken}`);
+    }
+
+    const response = await fetch(url, { ...options, headers });
     const data = await response.json().catch(() => ({}));
+
+    if (response.status === 401 && authToken) {
+        handleSessionExpired();
+    }
 
     if (!response.ok) {
         const fieldErrors = data.errors
@@ -94,6 +218,7 @@ function renderItems(preferredItemId) {
     }
 
     emptyItems.classList.toggle('hidden', items.length > 0);
+    renderCapitalSummary();
 
     calculationItemSelect.replaceChildren(new Option('Choose an item', ''));
     for (const item of items) {
@@ -114,16 +239,24 @@ function updateSelectedItemPrice() {
     invalidateCalculation();
 }
 
-function renderCalculations(calculations) {
+function renderCalculations(calculationEntries) {
+    calculations = calculationEntries;
     calculationsTableBody.replaceChildren();
 
-    for (const calculation of calculations) {
+    for (const calculation of calculationEntries) {
+        const isBatch = Array.isArray(calculation.items);
+        const itemCell = makeCell(isBatch
+            ? `${calculation.items.length} items`
+            : calculation.itemName);
+        if (isBatch) {
+            itemCell.title = calculation.items.map((item) => item.itemName).join(', ');
+        }
         const row = document.createElement('tr');
         row.append(
-            makeCell(calculation.itemName),
-            makeCell(formatMoney(calculation.buyingPrice)),
-            makeCell(formatMoney(calculation.sellingPrice)),
-            makeCell(formatMoney(calculation.expense))
+            itemCell,
+            makeCell(formatMoney(isBatch ? calculation.totalBuyingCost : calculation.buyingPrice)),
+            makeCell(formatMoney(isBatch ? calculation.totalSellingRevenue : calculation.sellingPrice)),
+            makeCell(formatMoney(isBatch ? calculation.totalExpense : calculation.expense))
         );
 
         const resultCell = makeCell(
@@ -136,7 +269,103 @@ function renderCalculations(calculations) {
         calculationsTableBody.append(row);
     }
 
-    emptyCalculations.classList.toggle('hidden', calculations.length > 0);
+    emptyCalculations.classList.toggle('hidden', calculationEntries.length > 0);
+    renderCapitalSummary();
+}
+
+function renderCapitalSummary() {
+    startingCapitalSummary.textContent = formatMoney(startingCapital);
+    inventoryCostSummary.textContent = formatMoney(
+        items.reduce((total, item) => total + Number(item.buyingPrice), 0)
+    );
+    savedProfitSummary.textContent = formatMoney(
+        calculations.reduce((total, calculation) => total + Number(calculation.netProfit), 0)
+    );
+}
+
+function invalidateBatchCalculation() {
+    currentBatchCalculation = null;
+    batchResult.classList.add('hidden');
+    saveBatchCalculationButton.disabled = true;
+}
+
+function addBatchItem(prefill = {}) {
+    batchRowCount += 1;
+    const row = document.createElement('div');
+    row.className = 'batch-item-row';
+
+    const fields = [
+        { name: 'itemName', label: 'Item type / name', type: 'text', placeholder: 'e.g. Coffee', required: true },
+        { name: 'buyingPrice', label: 'Buying price (ETB)', type: 'number', placeholder: '0.00', required: true },
+        { name: 'sellingPrice', label: 'Selling price (ETB)', type: 'number', placeholder: '0.00', required: true },
+        { name: 'expense', label: 'Expense (ETB)', type: 'number', placeholder: '0.00', required: false }
+    ];
+
+    for (const field of fields) {
+        const group = document.createElement('div');
+        group.className = 'form-group';
+        const inputId = `batch-${field.name}-${batchRowCount}`;
+        const label = document.createElement('label');
+        label.htmlFor = inputId;
+        label.textContent = field.label;
+        const input = document.createElement('input');
+        input.id = inputId;
+        input.type = field.type;
+        input.dataset.field = field.name;
+        input.placeholder = field.placeholder;
+        input.required = field.required;
+        if (field.type === 'number') {
+            input.min = '0';
+            input.step = '0.01';
+        } else {
+            input.maxLength = 120;
+        }
+        input.value = prefill[field.name] !== undefined
+            ? String(prefill[field.name])
+            : field.name === 'expense' ? '0' : '';
+        group.append(label, input);
+        row.append(group);
+    }
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'delete-btn batch-remove';
+    removeButton.dataset.removeBatchItem = 'true';
+    removeButton.setAttribute('aria-label', `Remove item ${batchRowCount}`);
+    removeButton.textContent = 'Remove';
+    row.append(removeButton);
+    batchItemsContainer.append(row);
+    return row;
+}
+
+function sendRegistrationEntryToCalculator() {
+    const itemName = itemNameInput.value.trim();
+    const buyingPrice = buyingPriceInput.value.trim();
+    const currentRows = Array.from(batchItemsContainer.querySelectorAll('.batch-item-row'));
+    let targetRow;
+
+    if (currentRows.length === 1 &&
+        !currentRows[0].querySelector('[data-field="itemName"]').value &&
+        !currentRows[0].querySelector('[data-field="buyingPrice"]').value &&
+        !currentRows[0].querySelector('[data-field="sellingPrice"]').value) {
+        targetRow = currentRows[0];
+    } else {
+        targetRow = addBatchItem();
+    }
+
+    if (itemName) {
+        targetRow.querySelector('[data-field="itemName"]').value = itemName;
+    }
+    if (buyingPrice) {
+        targetRow.querySelector('[data-field="buyingPrice"]').value = buyingPrice;
+    }
+
+    invalidateBatchCalculation();
+    batchForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const focusField = !itemName
+        ? 'itemName'
+        : !buyingPrice ? 'buyingPrice' : 'sellingPrice';
+    targetRow.querySelector(`[data-field="${focusField}"]`).focus();
 }
 
 async function loadItems(preferredItemId) {
@@ -149,6 +378,13 @@ async function loadCalculations() {
     renderCalculations(calculations);
 }
 
+async function loadCapital() {
+    const result = await requestJson('/api/capital');
+    startingCapital = Number(result.startingCapital);
+    startingCapitalInput.value = formatMoney(startingCapital);
+    renderCapitalSummary();
+}
+
 function showCalculation(netProfit, buyingPrice, sellingPrice, expense) {
     const outcome = netProfit > 0 ? 'Profit' : netProfit < 0 ? 'Loss' : 'Break-even';
     resultBox.classList.remove('hidden', 'profit-positive', 'profit-negative', 'profit-even');
@@ -158,6 +394,202 @@ function showCalculation(netProfit, buyingPrice, sellingPrice, expense) {
     resultFormula.textContent =
         `${formatMoney(sellingPrice)} − (${formatMoney(buyingPrice)} + ${formatMoney(expense)})`;
 }
+
+loginModeButton.addEventListener('click', () => setAuthMode('login'));
+registerModeButton.addEventListener('click', () => setAuthMode('register'));
+
+authForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    setAuthMessage('');
+    authSubmit.disabled = true;
+
+    const mode = authMode;
+    const requestBody = {
+        username: authUsernameInput.value.trim(),
+        password: authPasswordInput.value.trim()
+    };
+    if (mode === 'register') {
+        requestBody.email = authEmailInput.value.trim();
+    }
+
+    try {
+        const result = await requestJson(`/api/auth/${mode}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
+        });
+        if (!result.token || !result.user || !result.user.username) {
+            throw new Error('The server returned an invalid authentication response.');
+        }
+
+        authToken = result.token;
+        localStorage.setItem(authTokenKey, authToken);
+        authForm.reset();
+        setAuthMode('login');
+        showDashboard(result.user);
+
+        try {
+            await Promise.all([loadItems(), loadCalculations(), loadCapital()]);
+            setNotice(`Welcome, ${result.user.username}.`);
+        } catch (error) {
+            setNotice(error.message, true);
+        }
+    } catch (error) {
+        setAuthMessage(error.message);
+    } finally {
+        authSubmit.disabled = false;
+    }
+});
+
+logoutButton.addEventListener('click', () => {
+    authToken = null;
+    localStorage.removeItem(authTokenKey);
+    clearDashboardData();
+    setAuthMode('login');
+    showAuth('You have logged out.', false);
+    authUsernameInput.focus();
+});
+
+calculateItemEntryButton.addEventListener('click', sendRegistrationEntryToCalculator);
+
+addBatchItemButton.addEventListener('click', () => {
+    const row = addBatchItem();
+    invalidateBatchCalculation();
+    row.querySelector('[data-field="itemName"]').focus();
+});
+
+batchItemsContainer.addEventListener('input', invalidateBatchCalculation);
+
+batchItemsContainer.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-remove-batch-item]');
+    if (!button) {
+        return;
+    }
+
+    const rows = batchItemsContainer.querySelectorAll('.batch-item-row');
+    const row = button.closest('.batch-item-row');
+    if (rows.length === 1) {
+        row.querySelector('[data-field="itemName"]').value = '';
+        row.querySelector('[data-field="buyingPrice"]').value = '';
+        row.querySelector('[data-field="sellingPrice"]').value = '';
+        row.querySelector('[data-field="expense"]').value = '0';
+    } else {
+        row.remove();
+    }
+    invalidateBatchCalculation();
+});
+
+batchForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const rows = Array.from(batchItemsContainer.querySelectorAll('.batch-item-row'));
+    const entries = [];
+    for (const row of rows) {
+        const nameInput = row.querySelector('[data-field="itemName"]');
+        const buyingInput = row.querySelector('[data-field="buyingPrice"]');
+        const sellingInput = row.querySelector('[data-field="sellingPrice"]');
+        const expenseInput = row.querySelector('[data-field="expense"]');
+        const entry = {
+            itemName: nameInput.value.trim(),
+            buyingPrice: Number(buyingInput.value),
+            sellingPrice: Number(sellingInput.value),
+            expense: expenseInput.value.trim() ? Number(expenseInput.value) : 0
+        };
+
+        if (!entry.itemName || !buyingInput.value.trim() || !sellingInput.value.trim() ||
+            !Number.isFinite(entry.buyingPrice) || entry.buyingPrice < 0 ||
+            !Number.isFinite(entry.sellingPrice) || entry.sellingPrice < 0 ||
+            !Number.isFinite(entry.expense) || entry.expense < 0) {
+            setNotice('Enter an item name and valid non-negative buying and selling prices for every row.', true);
+            const invalidInput = !entry.itemName ? nameInput
+                : !buyingInput.value.trim() || !Number.isFinite(entry.buyingPrice) || entry.buyingPrice < 0
+                    ? buyingInput
+                    : !sellingInput.value.trim() || !Number.isFinite(entry.sellingPrice) || entry.sellingPrice < 0
+                        ? sellingInput
+                        : expenseInput;
+            invalidInput.focus();
+            return;
+        }
+        entries.push(entry);
+    }
+
+    const totals = entries.reduce((result, entry) => ({
+        buyingCost: result.buyingCost + entry.buyingPrice,
+        sellingRevenue: result.sellingRevenue + entry.sellingPrice,
+        expense: result.expense + entry.expense
+    }), { buyingCost: 0, sellingRevenue: 0, expense: 0 });
+    const netProfit = totals.sellingRevenue - totals.buyingCost - totals.expense;
+    if (![totals.buyingCost, totals.sellingRevenue, totals.expense, netProfit].every(Number.isFinite)) {
+        setNotice('The supplied amounts are too large to calculate.', true);
+        return;
+    }
+
+    currentBatchCalculation = { items: entries, ...totals, netProfit };
+    const isProfit = netProfit > 0;
+    const isLoss = netProfit < 0;
+    batchResult.classList.remove('hidden', 'profit-positive', 'profit-negative', 'profit-even');
+    batchResult.classList.add(isProfit ? 'profit-positive' : isLoss ? 'profit-negative' : 'profit-even');
+    batchResultLabel.textContent = isProfit ? 'Overall profit' : isLoss ? 'Overall loss' : 'Overall break-even';
+    batchNetProfitOutput.textContent = `${isProfit ? '+' : ''}${formatMoney(netProfit)}`;
+    batchBuyingTotal.textContent = formatMoney(totals.buyingCost);
+    batchSellingTotal.textContent = formatMoney(totals.sellingRevenue);
+    batchExpenseTotal.textContent = formatMoney(totals.expense);
+    saveBatchCalculationButton.disabled = false;
+    setNotice('');
+});
+
+saveBatchCalculationButton.addEventListener('click', async () => {
+    if (!currentBatchCalculation) {
+        return;
+    }
+
+    saveBatchCalculationButton.disabled = true;
+    try {
+        await requestJson('/api/calculations/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: currentBatchCalculation.items })
+        });
+        currentBatchCalculation = null;
+    } catch (error) {
+        saveBatchCalculationButton.disabled = false;
+        setNotice(error.message, true);
+        return;
+    }
+
+    try {
+        await loadCalculations();
+        setNotice('Calculation summary saved to history.');
+    } catch (error) {
+        setNotice(`Calculation saved, but history could not be refreshed: ${error.message}`, true);
+    }
+});
+
+capitalForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const value = Number(startingCapitalInput.value);
+    if (!startingCapitalInput.value.trim() || !Number.isFinite(value) || value < 0) {
+        setNotice('Enter a valid non-negative starting capital amount.', true);
+        startingCapitalInput.focus();
+        return;
+    }
+
+    saveCapitalButton.disabled = true;
+    try {
+        const result = await requestJson('/api/capital', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ startingCapital: value })
+        });
+        startingCapital = Number(result.startingCapital);
+        startingCapitalInput.value = formatMoney(startingCapital);
+        renderCapitalSummary();
+        setNotice('Starting capital saved.');
+    } catch (error) {
+        setNotice(error.message, true);
+    } finally {
+        saveCapitalButton.disabled = false;
+    }
+});
 
 itemForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -289,7 +721,30 @@ saveCalculationButton.addEventListener('click', async () => {
     }
 });
 
-purchaseDateInput.value = localDateString();
-Promise.all([loadItems(), loadCalculations()]).catch((error) => {
-    setNotice(error.message, true);
-});
+async function restoreSession() {
+    purchaseDateInput.value = localDateString();
+    if (!authToken) {
+        showAuth();
+        return;
+    }
+
+    try {
+        const result = await requestJson('/api/auth/me');
+        showDashboard(result.user);
+    } catch (error) {
+        if (authToken) {
+            showAuth(`Unable to verify your session. ${error.message}`);
+        }
+        return;
+    }
+
+    try {
+        await Promise.all([loadItems(), loadCalculations(), loadCapital()]);
+    } catch (error) {
+        setNotice(error.message, true);
+    }
+}
+
+setAuthMode('login');
+addBatchItem();
+restoreSession();
