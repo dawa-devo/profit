@@ -224,6 +224,9 @@ test('serves the login view before the protected dashboard', async () => {
     assert.equal(response.status, 200);
     assert.match(html, /id="authView"/);
     assert.match(html, /id="dashboardView" class="hidden"/);
+    assert.match(html, /id="roleSelectorView"/);
+    assert.match(html, /id="ownerWorkspace"/);
+    assert.match(html, /id="sellerWorkspace"/);
     assert.match(html, /Create Account/);
 });
 
@@ -250,6 +253,7 @@ test('items and calculations require a token and scope queries to its user', asy
     });
     assert.equal(createItemResponse.status, 201);
     assert.equal(String(savedCreatedItem.userId), userId);
+    assert.equal(savedCreatedItem.role, 'owner');
 
     const itemsResponse = await fetch(`${baseUrl}/api/items`, { headers });
     assert.equal(itemsResponse.status, 200);
@@ -274,6 +278,7 @@ test('items and calculations require a token and scope queries to its user', asy
     assert.equal(calculationResponse.status, 201);
     assert.equal(String(savedItemFilter.userId), userId);
     assert.equal(String(savedCreatedCalculation.userId), userId);
+    assert.equal(savedCreatedCalculation.role, 'owner');
 
     allowItemLookup = false;
     const foreignItemCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
@@ -284,6 +289,51 @@ test('items and calculations require a token and scope queries to its user', asy
     allowItemLookup = true;
     assert.equal(foreignItemCalculationResponse.status, 404);
     assert.equal(String(savedItemFilter.userId), userId);
+
+    const sellerItemResponse = await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            role: 'seller',
+            itemName: 'Seller item',
+            buyingPrice: 6,
+            sellingPrice: 10,
+            purchaseDate: '2026-01-02'
+        })
+    });
+    assert.equal(sellerItemResponse.status, 201);
+    assert.equal(savedCreatedItem.role, 'seller');
+
+    const sellerItemsResponse = await fetch(`${baseUrl}/api/items?role=seller`, { headers });
+    assert.equal(sellerItemsResponse.status, 200);
+    assert.equal(String(savedItemFilter.userId), userId);
+    assert.equal(savedItemFilter.role, 'seller');
+
+    const incompleteSellerItemResponse = await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            role: 'seller',
+            itemName: 'Incomplete seller item',
+            buyingPrice: 6,
+            purchaseDate: '2026-01-02'
+        })
+    });
+    assert.equal(incompleteSellerItemResponse.status, 400);
+
+    const sellerCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'seller', itemId, sellingPrice: 12, expense: 1 })
+    });
+    assert.equal(sellerCalculationResponse.status, 201);
+    assert.equal(savedCreatedCalculation.role, 'seller');
+    assert.equal(savedItemFilter.role, 'seller');
+
+    const sellerHistoryResponse = await fetch(`${baseUrl}/api/calculations?role=seller`, { headers });
+    assert.equal(sellerHistoryResponse.status, 200);
+    assert.equal(savedCalculationFilter.role, 'seller');
+    assert.equal(savedSummaryFilter.role, 'seller');
 });
 
 test('starting capital is authenticated, validated, and persisted per user', async () => {
@@ -356,6 +406,7 @@ test('batch calculations validate entries, total values, and save per user', asy
     const savedSummary = await saveResponse.json();
     assert.equal(saveResponse.status, 201);
     assert.equal(String(savedSummary.userId), userId);
+    assert.equal(savedSummary.role, 'owner');
     assert.equal(savedSummary.totalBuyingCost, 150);
     assert.equal(savedSummary.totalSellingRevenue, 235);
     assert.equal(savedSummary.totalExpense, 5);

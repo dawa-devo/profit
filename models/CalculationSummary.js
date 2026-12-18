@@ -18,6 +18,7 @@ const summaryItemSchema = new mongoose.Schema({
 
 const calculationSummarySchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    role: { type: String, enum: ['owner', 'seller'], default: 'owner', index: true },
     items: {
         type: [summaryItemSchema],
         validate: { validator: (entries) => entries.length > 0, message: 'Add at least one item.' }

@@ -15,13 +15,14 @@
         <p class="subtitle">Keep item records separate from your on-demand profit calculations.</p>
       </div>
       <div id="sessionControls" class="session-controls hidden">
-        <nav class="workspace-navigation" role="tablist" aria-label="Workspace views">
+        <nav id="ownerNavigation" class="workspace-navigation hidden" role="tablist" aria-label="Business owner views">
           <button type="button" id="registrationViewButton" class="workspace-tab active"
             role="tab" aria-selected="true" aria-controls="registrationCard">Item Registration</button>
           <button type="button" id="batchViewButton" class="workspace-tab"
             role="tab" aria-selected="false" aria-controls="batchCard">Calculate a Batch</button>
         </nav>
         <span id="currentUsername" class="current-username"></span>
+        <button type="button" id="switchRoleButton" class="button button-outline hidden">Switch role</button>
         <button type="button" id="logoutButton" class="button button-outline">Log out</button>
       </div>
     </header>
@@ -60,6 +61,23 @@
     <div id="dashboardView" class="hidden">
       <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
 
+      <section id="roleSelectorView" class="card role-selector hidden" aria-labelledby="roleSelectorHeading">
+        <p class="eyebrow">CHOOSE YOUR WORKSPACE</p>
+        <h2 id="roleSelectorHeading">Who is using the workspace?</h2>
+        <p class="role-selector-description">Choose the workflow that fits your role. You can switch roles later without logging out.</p>
+        <div class="role-options">
+          <button type="button" id="chooseOwnerRole" class="role-option">
+            <strong>Business Owner</strong>
+            <span>Manage starting capital, inventory, and batch profit or loss.</span>
+          </button>
+          <button type="button" id="chooseSellerRole" class="role-option">
+            <strong>Reseller / Seller</strong>
+            <span>Track items taken to sell and calculate your sales profit or loss.</span>
+          </button>
+        </div>
+      </section>
+
+      <div id="ownerWorkspace" class="hidden">
       <section class="card capital-card" id="capitalCard" aria-labelledby="capitalHeading">
         <div class="section-heading">
           <span class="step-number">ETB</span>
@@ -113,6 +131,10 @@
               <input type="number" id="buyingPrice" name="buyingPrice" min="0" step="0.01" placeholder="0.00" required>
             </div>
             <div class="form-group">
+              <label for="ownerSellingPrice">Selling price (ETB)</label>
+              <input type="number" id="ownerSellingPrice" name="sellingPrice" min="0" step="0.01" placeholder="0.00" required>
+            </div>
+            <div class="form-group">
               <label for="purchaseDate">Purchase date</label>
               <input type="date" id="purchaseDate" name="purchaseDate" required>
             </div>
@@ -131,6 +153,7 @@
                 <tr>
                   <th scope="col">Item</th>
                   <th scope="col">Buying price</th>
+                  <th scope="col">Selling price</th>
                   <th scope="col">Purchase date</th>
                   <th scope="col"><span class="visually-hidden">Actions</span></th>
                 </tr>
@@ -255,6 +278,128 @@
           </table>
           <p id="emptyCalculations" class="empty-state">No saved calculations yet.</p>
         </div>
+      </section>
+      </div>
+
+      <section id="sellerWorkspace" class="hidden" aria-labelledby="sellerWorkspaceHeading">
+        <div class="seller-workspace-heading">
+          <p class="eyebrow">RESELLER / SELLER WORKSPACE</p>
+          <h2 id="sellerWorkspaceHeading">Track items you take to sell</h2>
+          <p>Record your price taken from the owner and selling price. Your inventory and sales history are kept separate from the owner workspace.</p>
+        </div>
+
+        <div class="seller-workspace-grid">
+          <section class="card" aria-labelledby="sellerRegistrationHeading">
+            <div class="section-heading">
+              <span class="step-number">01</span>
+              <div>
+                <p class="eyebrow">YOUR INVENTORY</p>
+                <h2 id="sellerRegistrationHeading">Register an item to sell</h2>
+              </div>
+            </div>
+            <form id="sellerItemForm">
+              <div class="form-group">
+                <label for="sellerItemName">Item type / name</label>
+                <input type="text" id="sellerItemName" maxlength="120" placeholder="e.g. Running shoes" required>
+              </div>
+              <div class="form-group">
+                <label for="sellerBuyingPrice">Price taken from owner (ETB)</label>
+                <input type="number" id="sellerBuyingPrice" min="0" step="0.01" placeholder="0.00" required>
+              </div>
+              <div class="form-group">
+                <label for="sellerSellingPrice">Expected selling price (ETB)</label>
+                <input type="number" id="sellerSellingPrice" min="0" step="0.01" placeholder="0.00" required>
+              </div>
+              <div class="form-group">
+                <label for="sellerPurchaseDate">Date taken</label>
+                <input type="date" id="sellerPurchaseDate" required>
+              </div>
+              <button type="submit" class="button button-primary">Save seller item</button>
+            </form>
+
+            <div class="table-container item-list">
+              <h3>Your registered items</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Item</th>
+                    <th scope="col">Price taken</th>
+                    <th scope="col">Selling price</th>
+                    <th scope="col">Date taken</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody id="sellerItemsTableBody"></tbody>
+              </table>
+              <p id="sellerEmptyItems" class="empty-state">No seller items registered yet.</p>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="sellerCalculationHeading">
+            <div class="section-heading">
+              <span class="step-number">02</span>
+              <div>
+                <p class="eyebrow">SALES RESULTS</p>
+                <h2 id="sellerCalculationHeading">Calculate a sale</h2>
+              </div>
+            </div>
+            <form id="sellerCalculationForm">
+              <div class="form-group">
+                <label for="sellerCalculationItem">Your registered item</label>
+                <select id="sellerCalculationItem" required>
+                  <option value="">Choose an item</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="sellerCalculationBuyingPrice">Price taken (ETB)</label>
+                <input type="text" id="sellerCalculationBuyingPrice" placeholder="Select an item" readonly>
+              </div>
+              <div class="form-group">
+                <label for="sellerCalculationSellingPrice">Actual selling price (ETB)</label>
+                <input type="number" id="sellerCalculationSellingPrice" min="0" step="0.01" placeholder="0.00" required>
+              </div>
+              <div class="form-group">
+                <label for="sellerCalculationExpense">Additional expense (ETB)</label>
+                <input type="number" id="sellerCalculationExpense" min="0" step="0.01" value="0" required>
+              </div>
+              <button type="submit" class="button button-primary">Calculate sale</button>
+            </form>
+            <div id="sellerResultBox" class="result-box hidden" aria-live="polite">
+              <p id="sellerResultLabel" class="result-label"></p>
+              <p class="result-amount"><span id="sellerNetProfit">0.00</span><span class="currency">ETB</span></p>
+              <p id="sellerResultFormula" class="result-formula"></p>
+              <button type="button" id="saveSellerCalculation" class="button button-secondary" disabled>
+                Save sale to history
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <section class="card history-card" aria-labelledby="sellerHistoryHeading">
+          <div class="section-heading">
+            <span class="step-number">03</span>
+            <div>
+              <p class="eyebrow">SELLER RECORDS</p>
+              <h2 id="sellerHistoryHeading">Your Sales History</h2>
+            </div>
+          </div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Item</th>
+                  <th scope="col">Price taken</th>
+                  <th scope="col">Selling price</th>
+                  <th scope="col">Expense</th>
+                  <th scope="col">Net profit / loss</th>
+                  <th scope="col">Calculated</th>
+                </tr>
+              </thead>
+              <tbody id="sellerCalculationsTableBody"></tbody>
+            </table>
+            <p id="sellerEmptyCalculations" class="empty-state">No saved sales yet.</p>
+          </div>
+        </section>
       </section>
     </div>
   </main>

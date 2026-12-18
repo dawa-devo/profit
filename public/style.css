@@ -477,6 +477,84 @@ input[readonly] {
     margin: 32px auto 0;
 }
 
+.role-selector {
+    max-width: 760px;
+    margin: 28px auto 0;
+}
+
+.role-selector h2 {
+    margin-bottom: 9px;
+}
+
+.role-selector-description,
+.seller-workspace-heading > p:last-child {
+    color: #66738a;
+    line-height: 1.5;
+}
+
+.role-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 22px;
+}
+
+.role-option {
+    display: flex;
+    min-width: 0;
+    min-height: 130px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 9px;
+    padding: 20px;
+    border: 1px solid #dce3ed;
+    border-radius: 12px;
+    background: #fbfcfe;
+    color: #39465c;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.role-option:hover {
+    transform: translateY(-2px);
+    border-color: #5279e8;
+    box-shadow: 0 8px 20px rgba(34, 52, 83, 0.08);
+}
+
+.role-option strong {
+    color: #172033;
+    font-size: 1.05rem;
+}
+
+.role-option span {
+    color: #66738a;
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+
+.seller-workspace-heading {
+    margin: 0 0 20px;
+}
+
+.seller-workspace-heading h2 {
+    margin-bottom: 8px;
+    font-size: 1.5rem;
+}
+
+.seller-workspace-heading > p:last-child {
+    max-width: 720px;
+    margin-bottom: 0;
+}
+
+.seller-workspace-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+}
+
 .auth-card h2 {
     font-size: 1.55rem;
 }
@@ -729,6 +807,10 @@ td {
         grid-template-columns: 1fr;
     }
 
+    .seller-workspace-grid {
+        grid-template-columns: 1fr;
+    }
+
     .card {
         padding: 19px;
     }
@@ -782,7 +864,8 @@ td {
     .entry-actions,
     .batch-actions,
     .batch-totals,
-    .batch-capital-comparison {
+    .batch-capital-comparison,
+    .role-options {
         grid-template-columns: 1fr;
     }
 

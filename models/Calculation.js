@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const calculationSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    role: { type: String, enum: ['owner', 'seller'], default: 'owner', index: true },
     itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', required: true },
     itemName: { type: String, required: true },
     buyingPrice: { type: Number, required: true, min: 0 },

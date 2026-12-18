@@ -2,8 +2,10 @@ const mongoose = require('mongoose');
 
 const itemSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    role: { type: String, enum: ['owner', 'seller'], default: 'owner', index: true },
     itemName: { type: String, required: true, trim: true },
     buyingPrice: { type: Number, required: true, min: 0 },
+    sellingPrice: { type: Number, min: 0 },
     purchaseDate: { type: Date, required: true },
     createdAt: { type: Date, default: Date.now }
 });

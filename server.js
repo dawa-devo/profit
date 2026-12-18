@@ -196,6 +196,19 @@ function parseAmount(value) {
     return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+function parseWorkspaceRole(value) {
+    if (value === undefined || value === null || value === '') {
+        return 'owner';
+    }
+    return value === 'owner' || value === 'seller' ? value : null;
+}
+
+function workspaceRoleFilter(role) {
+    return role === 'owner'
+        ? { $or: [{ role: 'owner' }, { role: { $exists: false } }] }
+        : { role: 'seller' };
+}
+
 function parsePurchaseDate(value) {
     if (typeof value !== 'string') {
         return null;
@@ -278,11 +291,18 @@ app.put('/api/capital', async (req, res) => {
 
 app.post('/api/items', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { itemName, buyingPrice, purchaseDate } = body;
+    const { itemName, buyingPrice, sellingPrice, purchaseDate } = body;
+    const role = parseWorkspaceRole(body.role);
     const parsedBuyingPrice = parseAmount(buyingPrice);
+    const hasSellingPrice = sellingPrice !== undefined && sellingPrice !== null && sellingPrice !== '';
+    const parsedSellingPrice = hasSellingPrice ? parseAmount(sellingPrice) : null;
     const parsedPurchaseDate = parsePurchaseDate(purchaseDate);
     const trimmedItemName = typeof itemName === 'string' ? itemName.trim() : '';
     const validationErrors = {};
+
+    if (!role) {
+        validationErrors.role = 'Choose either the owner or seller workspace.';
+    }
 
     if (!trimmedItemName) {
         validationErrors.itemName = 'Enter an item name.';
@@ -292,6 +312,12 @@ app.post('/api/items', async (req, res) => {
 
     if (parsedBuyingPrice === null) {
         validationErrors.buyingPrice = 'Enter a non-negative number. Decimal prices are supported.';
+    }
+
+    if (hasSellingPrice && parsedSellingPrice === null) {
+        validationErrors.sellingPrice = 'Enter a non-negative selling price.';
+    } else if (role === 'seller' && !hasSellingPrice) {
+        validationErrors.sellingPrice = 'Enter an expected selling price for the seller item.';
     }
 
     if (!parsedPurchaseDate) {
@@ -309,8 +335,10 @@ app.post('/api/items', async (req, res) => {
     try {
         const item = await Item.create({
             userId: req.userId,
+            role,
             itemName: trimmedItemName,
             buyingPrice: parsedBuyingPrice,
+            ...(hasSellingPrice ? { sellingPrice: parsedSellingPrice } : {}),
             purchaseDate: parsedPurchaseDate
         });
         res.status(201).json(item);
@@ -331,8 +359,16 @@ app.post('/api/items', async (req, res) => {
 });
 
 app.get('/api/items', async (req, res) => {
+    const role = parseWorkspaceRole(req.query.role);
+    if (!role) {
+        return res.status(400).json({ message: 'Choose either the owner or seller workspace.' });
+    }
+
     try {
-        const items = await Item.find({ userId: req.userId }).sort({ createdAt: -1 });
+        const items = await Item.find({
+            userId: req.userId,
+            ...workspaceRoleFilter(role)
+        }).sort({ createdAt: -1 });
         res.json(items);
     } catch (error) {
         console.error('Unable to load items:', error);
@@ -344,9 +380,17 @@ app.delete('/api/items/:id', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
         return res.status(400).json({ message: 'Invalid item ID.' });
     }
+    const role = parseWorkspaceRole(req.query.role);
+    if (!role) {
+        return res.status(400).json({ message: 'Choose either the owner or seller workspace.' });
+    }
 
     try {
-        const item = await Item.findOneAndDelete({ _id: req.params.id, userId: req.userId });
+        const item = await Item.findOneAndDelete({
+            _id: req.params.id,
+            userId: req.userId,
+            ...workspaceRoleFilter(role)
+        });
         if (!item) {
             return res.status(404).json({ message: 'Item not found.' });
         }
@@ -361,10 +405,11 @@ app.delete('/api/items/:id', async (req, res) => {
 app.post('/api/calculations', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { itemId, sellingPrice, expense = 0 } = body;
+    const role = parseWorkspaceRole(body.role);
     const parsedSellingPrice = parseAmount(sellingPrice);
     const parsedExpense = parseAmount(expense);
 
-    if (typeof itemId !== 'string' || !mongoose.isValidObjectId(itemId) ||
+    if (!role || typeof itemId !== 'string' || !mongoose.isValidObjectId(itemId) ||
         parsedSellingPrice === null || parsedExpense === null) {
         return res.status(400).json({
             message: 'Provide a valid item, non-negative selling price, and non-negative expense.'
@@ -372,7 +417,11 @@ app.post('/api/calculations', async (req, res) => {
     }
 
     try {
-        const item = await Item.findOne({ _id: itemId, userId: req.userId });
+        const item = await Item.findOne({
+            _id: itemId,
+            userId: req.userId,
+            ...workspaceRoleFilter(role)
+        });
         if (!item) {
             return res.status(404).json({ message: 'The selected item no longer exists.' });
         }
@@ -384,6 +433,7 @@ app.post('/api/calculations', async (req, res) => {
 
         const calculation = await Calculation.create({
             userId: req.userId,
+            role,
             itemId: item._id,
             itemName: item.itemName,
             buyingPrice: item.buyingPrice,
@@ -401,6 +451,10 @@ app.post('/api/calculations', async (req, res) => {
 
 app.post('/api/calculations/batch', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const role = parseWorkspaceRole(body.role);
+    if (!role) {
+        return res.status(400).json({ message: 'Choose either the owner or seller workspace.' });
+    }
     if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
         return res.status(400).json({ message: 'Provide between 1 and 100 items to calculate.' });
     }
@@ -443,7 +497,8 @@ app.post('/api/calculations/batch', async (req, res) => {
         const registeredItems = registeredItemIds.length > 0
             ? await Item.find({
                 _id: { $in: registeredItemIds },
-                userId: req.userId
+                userId: req.userId,
+                ...workspaceRoleFilter(role)
             }).select('_id itemName buyingPrice')
             : [];
         const registeredItemsById = new Map(
@@ -483,6 +538,7 @@ app.post('/api/calculations/batch', async (req, res) => {
 
         const calculationSummary = await CalculationSummary.create({
             userId: req.userId,
+            role,
             items: resolvedEntries.map(({ itemId, ...entry }) => ({
                 ...(itemId ? { itemId } : {}),
                 ...entry
@@ -498,10 +554,19 @@ app.post('/api/calculations/batch', async (req, res) => {
 });
 
 app.get('/api/calculations', async (req, res) => {
+    const role = parseWorkspaceRole(req.query.role);
+    if (!role) {
+        return res.status(400).json({ message: 'Choose either the owner or seller workspace.' });
+    }
+
     try {
+        const scope = {
+            userId: req.userId,
+            ...workspaceRoleFilter(role)
+        };
         const [calculations, summaries] = await Promise.all([
-            Calculation.find({ userId: req.userId }).sort({ calculatedAt: -1 }),
-            CalculationSummary.find({ userId: req.userId }).sort({ calculatedAt: -1 })
+            Calculation.find(scope).sort({ calculatedAt: -1 }),
+            CalculationSummary.find(scope).sort({ calculatedAt: -1 })
         ]);
         const records = [...calculations, ...summaries]
             .map((calculation) => typeof calculation.toObject === 'function'
