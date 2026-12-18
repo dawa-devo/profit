@@ -8,6 +8,18 @@ const authHeading = document.getElementById('authHeading');
 const authDescription = document.getElementById('authDescription');
 const authMessage = document.getElementById('authMessage');
 const authSubmit = document.getElementById('authSubmit');
+const authTabs = document.querySelector('.auth-tabs');
+const forgotPasswordButton = document.getElementById('forgotPasswordButton');
+const forgotPasswordPanel = document.getElementById('forgotPasswordPanel');
+const forgotPasswordForm = document.getElementById('forgotPasswordForm');
+const forgotPasswordEmail = document.getElementById('forgotPasswordEmail');
+const forgotPasswordSubmit = document.getElementById('forgotPasswordSubmit');
+const backToLoginFromForgotButton = document.getElementById('backToLoginFromForgot');
+const resetPasswordPanel = document.getElementById('resetPasswordPanel');
+const resetPasswordForm = document.getElementById('resetPasswordForm');
+const newPasswordInput = document.getElementById('newPassword');
+const confirmPasswordInput = document.getElementById('confirmPassword');
+const resetPasswordSubmit = document.getElementById('resetPasswordSubmit');
 const passwordHint = document.getElementById('passwordHint');
 const loginModeButton = document.getElementById('loginModeButton');
 const registerModeButton = document.getElementById('registerModeButton');
@@ -96,6 +108,7 @@ const notice = document.getElementById('notice');
 const authTokenKey = 'profitCalculatorAuthToken';
 let authToken = localStorage.getItem(authTokenKey);
 let authMode = 'login';
+const pendingResetToken = new URLSearchParams(location.search).get('resetToken');
 let currentRole = null;
 let items = [];
 let calculations = [];
@@ -136,6 +149,11 @@ function setAuthMessage(message, isError = true) {
 function setAuthMode(mode) {
     authMode = mode;
     const isRegistering = mode === 'register';
+    authTabs.classList.remove('hidden');
+    authForm.classList.remove('hidden');
+    forgotPasswordPanel.classList.add('hidden');
+    resetPasswordPanel.classList.add('hidden');
+    forgotPasswordButton.classList.toggle('hidden', isRegistering);
     authHeading.textContent = isRegistering ? 'Create Account' : 'Login';
     authDescription.textContent = isRegistering
         ? 'Create an account to keep your inventory and profit history private.'
@@ -151,6 +169,28 @@ function setAuthMode(mode) {
     registerModeButton.classList.toggle('active', isRegistering);
     loginModeButton.setAttribute('aria-selected', String(!isRegistering));
     registerModeButton.setAttribute('aria-selected', String(isRegistering));
+    setAuthMessage('');
+}
+
+function showForgotPassword() {
+    authTabs.classList.add('hidden');
+    authForm.classList.add('hidden');
+    forgotPasswordButton.classList.add('hidden');
+    forgotPasswordPanel.classList.remove('hidden');
+    resetPasswordPanel.classList.add('hidden');
+    authHeading.textContent = 'Forgot Password?';
+    authDescription.textContent = 'Recover access to your account.';
+    setAuthMessage('');
+}
+
+function showResetPassword() {
+    authTabs.classList.add('hidden');
+    authForm.classList.add('hidden');
+    forgotPasswordButton.classList.add('hidden');
+    forgotPasswordPanel.classList.add('hidden');
+    resetPasswordPanel.classList.remove('hidden');
+    authHeading.textContent = 'Reset Password';
+    authDescription.textContent = 'Set a new password for your account.';
     setAuthMessage('');
 }
 
@@ -736,6 +776,55 @@ function showCalculation(netProfit, buyingPrice, sellingPrice, expense) {
 
 loginModeButton.addEventListener('click', () => setAuthMode('login'));
 registerModeButton.addEventListener('click', () => setAuthMode('register'));
+forgotPasswordButton.addEventListener('click', showForgotPassword);
+backToLoginFromForgotButton.addEventListener('click', () => setAuthMode('login'));
+
+forgotPasswordForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    forgotPasswordSubmit.disabled = true;
+    setAuthMessage('');
+    try {
+        const result = await requestJson('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: forgotPasswordEmail.value.trim() })
+        });
+        setAuthMessage(result.message, false);
+        forgotPasswordForm.reset();
+    } catch (error) {
+        setAuthMessage(error.message);
+    } finally {
+        forgotPasswordSubmit.disabled = false;
+    }
+});
+
+resetPasswordForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const newPassword = newPasswordInput.value.trim();
+    if (newPassword !== confirmPasswordInput.value.trim()) {
+        setAuthMessage('The passwords do not match.');
+        confirmPasswordInput.focus();
+        return;
+    }
+    resetPasswordSubmit.disabled = true;
+    setAuthMessage('');
+    try {
+        const result = await requestJson('/api/auth/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: pendingResetToken, newPassword })
+        });
+        resetPasswordForm.reset();
+        history.replaceState(null, '', location.pathname);
+        setAuthMode('login');
+        showAuth(result.message);
+        authUsernameInput.focus();
+    } catch (error) {
+        setAuthMessage(error.message);
+    } finally {
+        resetPasswordSubmit.disabled = false;
+    }
+});
 
 authForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -1298,4 +1387,8 @@ async function restoreSession() {
 }
 
 setAuthMode('login');
-restoreSession();
+if (pendingResetToken !== null) {
+    showResetPassword();
+} else {
+    restoreSession();
+}

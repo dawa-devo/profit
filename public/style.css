@@ -630,6 +630,26 @@ input[readonly] {
     line-height: 1.5;
 }
 
+.auth-panel h2 {
+    margin-bottom: 8px;
+}
+
+.auth-link {
+    margin-top: 12px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: #315ed1;
+    font-size: 0.86rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.auth-back-button {
+    width: 100%;
+    margin-top: 10px;
+}
+
 .auth-tabs {
     display: grid;
     grid-template-columns: 1fr 1fr;

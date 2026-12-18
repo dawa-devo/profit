@@ -56,6 +56,39 @@
         </div>
         <button type="submit" id="authSubmit" class="button button-primary">Login</button>
       </form>
+      <button type="button" id="forgotPasswordButton" class="auth-link">Forgot Password?</button>
+
+      <section id="forgotPasswordPanel" class="auth-panel hidden" aria-labelledby="forgotPasswordHeading">
+        <h2 id="forgotPasswordHeading">Forgot Password?</h2>
+        <p class="auth-description">Enter the email address linked to your account. If it exists, we’ll send a reset link.</p>
+        <form id="forgotPasswordForm">
+          <div class="form-group">
+            <label for="forgotPasswordEmail">Email</label>
+            <input type="email" id="forgotPasswordEmail" name="email" maxlength="254"
+              autocomplete="email" required>
+          </div>
+          <button type="submit" id="forgotPasswordSubmit" class="button button-primary">Send Reset Link</button>
+          <button type="button" id="backToLoginFromForgot" class="button button-outline auth-back-button">Back to Login</button>
+        </form>
+      </section>
+
+      <section id="resetPasswordPanel" class="auth-panel hidden" aria-labelledby="resetPasswordHeading">
+        <h2 id="resetPasswordHeading">Reset Password</h2>
+        <p class="auth-description">Choose a new password with at least 8 characters.</p>
+        <form id="resetPasswordForm">
+          <div class="form-group">
+            <label for="newPassword">New Password</label>
+            <input type="password" id="newPassword" name="newPassword" minlength="8"
+              autocomplete="new-password" required>
+          </div>
+          <div class="form-group">
+            <label for="confirmPassword">Confirm Password</label>
+            <input type="password" id="confirmPassword" name="confirmPassword" minlength="8"
+              autocomplete="new-password" required>
+          </div>
+          <button type="submit" id="resetPasswordSubmit" class="button button-primary">Reset Password</button>
+        </form>
+      </section>
     </section>
 
     <div id="dashboardView" class="hidden">

@@ -4,6 +4,10 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 
 process.env.JWT_SECRET = 'test-secret-for-auth-suite-with-more-than-32-characters';
+delete process.env.SMTP_HOST;
+delete process.env.SMTP_FROM;
+delete process.env.SMTP_USER;
+delete process.env.SMTP_PASS;
 
 const app = require('../server');
 const User = require('../models/User');
@@ -34,6 +38,30 @@ before(async () => {
     User.create = async (user) => {
         savedUser = { ...user, _id: userId };
         return savedUser;
+    };
+    User.updateOne = async (filter, update) => {
+        if (filter.email) {
+            if (!savedUser || filter.email !== savedUser.email) {
+                return { matchedCount: 0 };
+            }
+            Object.assign(savedUser, update.$set);
+            return { matchedCount: 1 };
+        }
+
+        if (filter.resetPasswordTokenHash) {
+            const expiresAt = savedUser && savedUser.resetPasswordExpiresAt;
+            if (!savedUser ||
+                filter.resetPasswordTokenHash !== savedUser.resetPasswordTokenHash ||
+                !expiresAt ||
+                expiresAt <= filter.resetPasswordExpiresAt.$gt) {
+                return { matchedCount: 0 };
+            }
+            Object.assign(savedUser, update.$set);
+            delete savedUser.resetPasswordTokenHash;
+            delete savedUser.resetPasswordExpiresAt;
+            return { matchedCount: 1 };
+        }
+        return { matchedCount: 0 };
     };
     User.findOne = (filter) => ({
         select: async (fields) => {
@@ -195,6 +223,104 @@ test('signup reports an existing email clearly', async () => {
 
     assert.equal(response.status, 409);
     assert.match(body.errors.email, /already in use/);
+});
+
+test('forgot password gives a generic response and only exposes a development reset link', async () => {
+    const invalidResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'not-an-email' })
+    });
+    const invalidBody = await invalidResponse.json();
+    assert.equal(invalidResponse.status, 200);
+    assert.match(invalidBody.message, /If an account exists/);
+    assert.equal(Object.hasOwn(invalidBody, 'debugResetUrl'), false);
+
+    const unknownResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'unknown@example.com' })
+    });
+    const unknownBody = await unknownResponse.json();
+    assert.equal(unknownResponse.status, 200);
+    assert.match(unknownBody.message, /If an account exists/);
+    assert.equal(Object.hasOwn(unknownBody, 'debugResetUrl'), false);
+
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const productionResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'newuser@example.com' })
+    });
+    const productionBody = await productionResponse.json();
+    if (originalNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+    } else {
+        process.env.NODE_ENV = originalNodeEnv;
+    }
+    assert.equal(productionResponse.status, 200);
+    assert.match(productionBody.message, /If an account exists/);
+    assert.equal(Object.hasOwn(productionBody, 'debugResetUrl'), false);
+});
+
+test('reset password validates, enforces expiry, and accepts a token only once', async () => {
+    const missingResponse = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 'bad-token', newPassword: 'short' })
+    });
+    const missingBody = await missingResponse.json();
+    assert.equal(missingResponse.status, 400);
+    assert.ok(missingBody.errors.token);
+    assert.ok(missingBody.errors.newPassword);
+
+    const forgotResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'newuser@example.com' })
+    });
+    const forgotBody = await forgotResponse.json();
+    const token = new URL(forgotBody.debugResetUrl).searchParams.get('resetToken');
+    assert.equal(token.length, 64);
+    assert.notEqual(savedUser.resetPasswordTokenHash, token);
+    assert.ok(savedUser.resetPasswordExpiresAt.getTime() > Date.now() + 15 * 60 * 1000);
+    assert.ok(savedUser.resetPasswordExpiresAt.getTime() < Date.now() + 21 * 60 * 1000);
+
+    const originalPasswordHash = savedUser.passwordHash;
+    savedUser.resetPasswordExpiresAt = new Date(Date.now() - 1);
+    const expiredResponse = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, newPassword: 'new-password-123' })
+    });
+    assert.equal(expiredResponse.status, 400);
+    assert.equal(savedUser.passwordHash, originalPasswordHash);
+
+    const secondForgotResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'newuser@example.com' })
+    });
+    const secondForgotBody = await secondForgotResponse.json();
+    const validToken = new URL(secondForgotBody.debugResetUrl).searchParams.get('resetToken');
+    const resetResponse = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: validToken, newPassword: 'new-password-123' })
+    });
+    assert.equal(resetResponse.status, 200);
+    assert.equal(await bcrypt.compare('new-password-123', savedUser.passwordHash), true);
+    assert.equal(savedUser.resetPasswordTokenHash, undefined);
+    assert.equal(savedUser.resetPasswordExpiresAt, undefined);
+
+    const reusedTokenResponse = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: validToken, newPassword: 'another-password-123' })
+    });
+    assert.equal(reusedTokenResponse.status, 400);
+    savedUser.passwordHash = originalPasswordHash;
 });
 
 test('login checks the password and returns basic user info only', async () => {

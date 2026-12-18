@@ -3,8 +3,10 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const nodemailer = require('nodemailer');
 const Item = require('./models/Item');
 const Calculation = require('./models/Calculation');
 const CalculationSummary = require('./models/CalculationSummary');
@@ -13,6 +15,7 @@ const authenticate = require('./middleware/auth');
 
 const app = express();
 const passwordMinimumLength = 8;
+const resetTokenLifetimeMs = 20 * 60 * 1000;
 
 app.use(cors());
 app.use(express.json());
@@ -171,6 +174,112 @@ app.post('/api/auth/login', async (req, res) => {
     } catch (error) {
         console.error('Unable to log in user:', error);
         return res.status(500).json({ message: 'Unable to log in right now.' });
+    }
+});
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const responseBody = {
+        message: 'If an account exists for that email, password reset instructions will be sent.'
+    };
+
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(200).json(responseBody);
+    }
+
+    try {
+        const token = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const expiresAt = new Date(Date.now() + resetTokenLifetimeMs);
+        const result = await User.updateOne(
+            { email },
+            { $set: { resetPasswordTokenHash: tokenHash, resetPasswordExpiresAt: expiresAt } }
+        );
+
+        if (result.matchedCount && result.matchedCount > 0) {
+            const resetUrlBase = process.env.APP_URL || process.env.FRONTEND_URL ||
+                (process.env.NODE_ENV === 'production'
+                    ? 'https://inventor-eight.vercel.app'
+                    : 'http://localhost:3000');
+            const resetUrl = new URL('/', resetUrlBase);
+            resetUrl.searchParams.set('resetToken', token);
+
+            if (process.env.SMTP_HOST && process.env.SMTP_FROM) {
+                const port = Number(process.env.SMTP_PORT) || 587;
+                const transportOptions = {
+                    host: process.env.SMTP_HOST,
+                    port,
+                    secure: port === 465
+                };
+                if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+                    transportOptions.auth = {
+                        user: process.env.SMTP_USER,
+                        pass: process.env.SMTP_PASS
+                    };
+                }
+
+                await nodemailer.createTransport(transportOptions).sendMail({
+                    from: process.env.SMTP_FROM,
+                    to: email,
+                    subject: 'Reset your Profit Calculator password',
+                    text: `Use this link to reset your password. It expires in 20 minutes:\n\n${resetUrl.toString()}`,
+                    html: `<p>We received a request to reset your Profit Calculator password.</p>
+                        <p><a href="${resetUrl.toString()}">Reset your password</a></p>
+                        <p>This link expires in 20 minutes. If you did not request a reset, you can ignore this email.</p>`
+                });
+            } else {
+                console.warn('Password reset email not sent: configure SMTP_HOST and SMTP_FROM to enable email delivery.');
+                if (process.env.NODE_ENV !== 'production') {
+                    responseBody.debugResetUrl = resetUrl.toString();
+                }
+            }
+        }
+
+        return res.status(200).json(responseBody);
+    } catch (error) {
+        console.error('Unable to process password reset request:', error);
+        return res.status(200).json(responseBody);
+    }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const token = typeof body.token === 'string' ? body.token : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword.trim() : '';
+    const errors = {};
+
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+        errors.token = 'Provide a valid password reset link.';
+    }
+    if (!newPassword) {
+        errors.newPassword = 'Enter a new password.';
+    } else if (newPassword.length < passwordMinimumLength) {
+        errors.newPassword = `Password must be at least ${passwordMinimumLength} characters.`;
+    } else if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+        errors.newPassword = 'Password must be no more than 72 bytes.';
+    }
+    if (Object.keys(errors).length > 0) {
+        return res.status(400).json({ message: 'Please correct the password reset details.', errors });
+    }
+
+    try {
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+        const result = await User.updateOne(
+            { resetPasswordTokenHash: tokenHash, resetPasswordExpiresAt: { $gt: new Date() } },
+            {
+                $set: { passwordHash },
+                $unset: { resetPasswordTokenHash: '', resetPasswordExpiresAt: '' }
+            }
+        );
+        if (!result.matchedCount || result.matchedCount === 0) {
+            return res.status(400).json({ message: 'This password reset link is invalid or has expired.' });
+        }
+        return res.json({ message: 'Your password has been reset. You can now log in.' });
+    } catch (error) {
+        console.error('Unable to reset password:', error);
+        return res.status(500).json({ message: 'Unable to reset the password right now.' });
     }
 });
 

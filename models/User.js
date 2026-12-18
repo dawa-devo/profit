@@ -16,10 +16,13 @@ const userSchema = new mongoose.Schema({
         trim: true,
         lowercase: true,
         maxlength: 254,
-        unique: true
+        unique: true,
+        match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/
     },
     startingCapital: { type: Number, min: 0, default: 0 },
-    passwordHash: { type: String, required: true, select: false }
+    passwordHash: { type: String, required: true, select: false },
+    resetPasswordTokenHash: { type: String, select: false },
+    resetPasswordExpiresAt: { type: Date, select: false }
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);
