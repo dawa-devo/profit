@@ -18,7 +18,7 @@ let baseUrl;
 let savedUser;
 let savedCreatedItem;
 let savedCreatedCalculation;
-let savedCalculationSummary;
+const savedCalculationSummaries = [];
 let savedItemFilter;
 let savedCalculationFilter;
 let savedSummaryFilter;
@@ -61,6 +61,18 @@ before(async () => {
     });
     Item.find = (filter) => {
         savedItemFilter = filter;
+        if (filter._id && Array.isArray(filter._id.$in)) {
+            return {
+                select: async () => allowItemLookup && String(filter.userId) === userId
+                    ? [{
+                        _id: itemId,
+                        userId,
+                        itemName: 'Registered item',
+                        buyingPrice: 4
+                    }]
+                    : []
+            };
+        }
         return { sort: async () => [] };
     };
     Item.create = async (item) => {
@@ -93,11 +105,12 @@ before(async () => {
     };
     CalculationSummary.find = (filter) => {
         savedSummaryFilter = filter;
-        return { sort: async () => savedCalculationSummary ? [savedCalculationSummary] : [] };
+        return { sort: async () => savedCalculationSummaries };
     };
     CalculationSummary.create = async (summary) => {
-        savedCalculationSummary = { ...summary, calculatedAt: new Date() };
-        return savedCalculationSummary;
+        const savedSummary = { ...summary, calculatedAt: new Date() };
+        savedCalculationSummaries.push(savedSummary);
+        return savedSummary;
     };
 
     server = app.listen(0, '127.0.0.1');
@@ -347,6 +360,43 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(savedSummary.totalSellingRevenue, 235);
     assert.equal(savedSummary.totalExpense, 5);
     assert.equal(savedSummary.netProfit, 80);
+
+    const registeredItemResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            items: [{
+                itemId,
+                itemName: 'Untrusted name',
+                buyingPrice: 900,
+                sellingPrice: 10,
+                quantity: 3,
+                expense: 2
+            }]
+        })
+    });
+    const registeredSummary = await registeredItemResponse.json();
+    assert.equal(registeredItemResponse.status, 201);
+    assert.equal(String(savedItemFilter.userId), userId);
+    assert.deepEqual(savedItemFilter._id.$in, [itemId]);
+    assert.equal(registeredSummary.items[0].itemName, 'Registered item');
+    assert.equal(registeredSummary.items[0].buyingPrice, 4);
+    assert.equal(registeredSummary.items[0].quantity, 3);
+    assert.equal(registeredSummary.totalBuyingCost, 12);
+    assert.equal(registeredSummary.totalSellingRevenue, 30);
+    assert.equal(registeredSummary.totalExpense, 2);
+    assert.equal(registeredSummary.netProfit, 16);
+
+    allowItemLookup = false;
+    const foreignItemResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            items: [{ itemId, sellingPrice: 10, quantity: 1 }]
+        })
+    });
+    allowItemLookup = true;
+    assert.equal(foreignItemResponse.status, 404);
 
     const historyResponse = await fetch(`${baseUrl}/api/calculations`, {
         headers: { Authorization: `Bearer ${token}` }

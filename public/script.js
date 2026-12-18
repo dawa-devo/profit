@@ -27,10 +27,18 @@ const batchItemsContainer = document.getElementById('batchItems');
 const addBatchItemButton = document.getElementById('addBatchItem');
 const batchResult = document.getElementById('batchResult');
 const batchResultLabel = document.getElementById('batchResultLabel');
+const batchProfitBadge = document.getElementById('batchProfitBadge');
 const batchNetProfitOutput = document.getElementById('batchNetProfit');
 const batchBuyingTotal = document.getElementById('batchBuyingTotal');
 const batchSellingTotal = document.getElementById('batchSellingTotal');
 const batchExpenseTotal = document.getElementById('batchExpenseTotal');
+const batchEmptyInventory = document.getElementById('batchEmptyInventory');
+const registerFromBatchButton = document.getElementById('registerFromBatch');
+const quickCalculation = document.getElementById('quickCalculation');
+const batchStartingCapital = document.getElementById('batchStartingCapital');
+const batchCapitalAfterCost = document.getElementById('batchCapitalAfterCost');
+const batchCapitalCostStatus = document.getElementById('batchCapitalCostStatus');
+const batchProjectedCapital = document.getElementById('batchProjectedCapital');
 const saveBatchCalculationButton = document.getElementById('saveBatchCalculation');
 const capitalForm = document.getElementById('capitalForm');
 const startingCapitalInput = document.getElementById('startingCapital');
@@ -162,7 +170,7 @@ function clearDashboardData() {
     currentCalculation = null;
     invalidateBatchCalculation();
     batchItemsContainer.replaceChildren();
-    addBatchItem();
+    updateBatchInventory();
     capitalForm.reset();
     renderCapitalSummary();
     itemForm.reset();
@@ -248,6 +256,7 @@ function renderItems(preferredItemId) {
     }
 
     emptyItems.classList.toggle('hidden', items.length > 0);
+    updateBatchInventory();
     renderCapitalSummary();
 
     calculationItemSelect.replaceChildren(new Option('Choose an item', ''));
@@ -319,16 +328,42 @@ function invalidateBatchCalculation() {
     saveBatchCalculationButton.disabled = true;
 }
 
+function renderBatchCalculation() {
+    const { buyingCost, sellingRevenue, expense, netProfit } = currentBatchCalculation;
+    const isProfit = netProfit > 0;
+    const isLoss = netProfit < 0;
+    const outcome = isProfit ? 'Profit' : isLoss ? 'Loss' : 'Break-even';
+    const capitalAfterCost = startingCapital - buyingCost;
+
+    batchResult.classList.remove('hidden', 'profit-positive', 'profit-negative', 'profit-even');
+    batchResult.classList.add(isProfit ? 'profit-positive' : isLoss ? 'profit-negative' : 'profit-even');
+    batchProfitBadge.className = `profit-status-badge ${isProfit ? 'profit-positive' : isLoss ? 'profit-negative' : 'profit-even'}`;
+    batchProfitBadge.textContent = outcome;
+    batchResultLabel.textContent = `Overall ${isProfit ? 'profit' : isLoss ? 'loss' : 'break-even'}`;
+    batchNetProfitOutput.textContent = `${isProfit ? '+' : ''}${formatMoney(netProfit)}`;
+    batchBuyingTotal.textContent = formatMoney(buyingCost);
+    batchSellingTotal.textContent = formatMoney(sellingRevenue);
+    batchExpenseTotal.textContent = formatMoney(expense);
+    batchStartingCapital.textContent = formatMoney(startingCapital);
+    batchCapitalAfterCost.textContent = formatMoney(capitalAfterCost);
+    batchCapitalCostStatus.textContent = capitalAfterCost >= 0
+        ? `${formatMoney(capitalAfterCost)} ETB remaining after purchase`
+        : `${formatMoney(Math.abs(capitalAfterCost))} ETB over starting capital`;
+    batchProjectedCapital.textContent = formatMoney(startingCapital + netProfit);
+    saveBatchCalculationButton.disabled = false;
+}
+
 function addBatchItem(prefill = {}) {
     batchRowCount += 1;
     const row = document.createElement('div');
     row.className = 'batch-item-row';
 
     const fields = [
-        { name: 'itemName', label: 'Item type / name', type: 'text', placeholder: 'e.g. Coffee', required: true },
-        { name: 'buyingPrice', label: 'Buying price (ETB)', type: 'number', placeholder: '0.00', required: true },
+        { name: 'itemId', label: 'Registered item', type: 'select', required: true },
+        { name: 'buyingPrice', label: 'Buying price (ETB)', type: 'number', placeholder: 'Select an item', required: true },
         { name: 'sellingPrice', label: 'Selling price (ETB)', type: 'number', placeholder: '0.00', required: true },
-        { name: 'expense', label: 'Expense (ETB)', type: 'number', placeholder: '0.00', required: false }
+        { name: 'quantity', label: 'Quantity', type: 'number', placeholder: '1', required: true },
+        { name: 'expense', label: 'Additional expense (ETB per row)', type: 'number', placeholder: '0.00', required: false }
     ];
 
     for (const field of fields) {
@@ -338,21 +373,29 @@ function addBatchItem(prefill = {}) {
         const label = document.createElement('label');
         label.htmlFor = inputId;
         label.textContent = field.label;
-        const input = document.createElement('input');
+        const input = field.type === 'select'
+            ? document.createElement('select')
+            : document.createElement('input');
         input.id = inputId;
-        input.type = field.type;
         input.dataset.field = field.name;
-        input.placeholder = field.placeholder;
         input.required = field.required;
         if (field.type === 'number') {
+            input.type = 'number';
+            input.placeholder = field.placeholder;
             input.min = '0';
-            input.step = '0.01';
-        } else {
-            input.maxLength = 120;
+            input.step = field.name === 'quantity' ? '1' : '0.01';
+            if (field.name === 'quantity') {
+                input.min = '1';
+                input.max = '1000000';
+                input.value = prefill.quantity !== undefined ? String(prefill.quantity) : '1';
+            } else if (field.name === 'expense') {
+                input.value = prefill.expense !== undefined ? String(prefill.expense) : '0';
+            } else if (field.name === 'buyingPrice') {
+                input.readOnly = true;
+            } else if (prefill[field.name] !== undefined) {
+                input.value = String(prefill[field.name]);
+            }
         }
-        input.value = prefill[field.name] !== undefined
-            ? String(prefill[field.name])
-            : field.name === 'expense' ? '0' : '';
         group.append(label, input);
         row.append(group);
     }
@@ -365,38 +408,60 @@ function addBatchItem(prefill = {}) {
     removeButton.textContent = 'Remove';
     row.append(removeButton);
     batchItemsContainer.append(row);
+    syncBatchRowWithInventory(row, prefill.itemId);
     return row;
 }
 
-function sendRegistrationEntryToCalculator() {
-    const itemName = itemNameInput.value.trim();
-    const buyingPrice = buyingPriceInput.value.trim();
-    const currentRows = Array.from(batchItemsContainer.querySelectorAll('.batch-item-row'));
-    let targetRow;
+function syncBatchRowWithInventory(row, preferredItemId) {
+    const itemSelect = row.querySelector('[data-field="itemId"]');
+    const buyingPriceInput = row.querySelector('[data-field="buyingPrice"]');
+    const selectedItemId = preferredItemId || itemSelect.value;
+    const hasSelectedItem = items.some((item) => item._id === selectedItemId);
+    if (selectedItemId && !hasSelectedItem) {
+        invalidateBatchCalculation();
+    }
+    itemSelect.replaceChildren(new Option('Choose a registered item', ''));
+    for (const item of items) {
+        itemSelect.add(new Option(`${item.itemName} — ${formatMoney(item.buyingPrice)} ETB`, item._id));
+    }
 
-    if (currentRows.length === 1 &&
-        !currentRows[0].querySelector('[data-field="itemName"]').value &&
-        !currentRows[0].querySelector('[data-field="buyingPrice"]').value &&
-        !currentRows[0].querySelector('[data-field="sellingPrice"]').value) {
-        targetRow = currentRows[0];
+    if (hasSelectedItem) {
+        itemSelect.value = selectedItemId;
     } else {
-        targetRow = addBatchItem();
+        itemSelect.value = '';
     }
 
-    if (itemName) {
-        targetRow.querySelector('[data-field="itemName"]').value = itemName;
-    }
-    if (buyingPrice) {
-        targetRow.querySelector('[data-field="buyingPrice"]').value = buyingPrice;
+    const selectedItem = items.find((item) => item._id === itemSelect.value);
+    buyingPriceInput.value = selectedItem ? formatMoney(selectedItem.buyingPrice) : '';
+}
+
+function updateBatchInventory() {
+    const hasItems = items.length > 0;
+    batchEmptyInventory.classList.toggle('hidden', hasItems);
+    batchForm.classList.toggle('hidden', !hasItems);
+    quickCalculation.classList.toggle('hidden', !hasItems);
+    if (!hasItems) {
+        batchItemsContainer.replaceChildren();
+        invalidateBatchCalculation();
+        return;
     }
 
-    invalidateBatchCalculation();
+    const rows = Array.from(batchItemsContainer.querySelectorAll('.batch-item-row'));
+    if (rows.length === 0) {
+        addBatchItem();
+    } else {
+        rows.forEach((row) => syncBatchRowWithInventory(row));
+    }
+}
+
+function sendRegistrationEntryToCalculator() {
     navigateToWorkspaceView('batch');
-    batchForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    const focusField = !itemName
-        ? 'itemName'
-        : !buyingPrice ? 'buyingPrice' : 'sellingPrice';
-    targetRow.querySelector(`[data-field="${focusField}"]`).focus();
+    const itemSelect = batchItemsContainer.querySelector('[data-field="itemId"]');
+    if (itemSelect) {
+        itemSelect.focus();
+    } else {
+        registerFromBatchButton.focus();
+    }
 }
 
 async function loadItems(preferredItemId) {
@@ -414,6 +479,9 @@ async function loadCapital() {
     startingCapital = Number(result.startingCapital);
     startingCapitalInput.value = formatMoney(startingCapital);
     renderCapitalSummary();
+    if (currentBatchCalculation) {
+        renderBatchCalculation();
+    }
 }
 
 function showCalculation(netProfit, buyingPrice, sellingPrice, expense) {
@@ -494,10 +562,18 @@ calculateItemEntryButton.addEventListener('click', sendRegistrationEntryToCalcul
 addBatchItemButton.addEventListener('click', () => {
     const row = addBatchItem();
     invalidateBatchCalculation();
-    row.querySelector('[data-field="itemName"]').focus();
+    row.querySelector('[data-field="itemId"]').focus();
 });
 
 batchItemsContainer.addEventListener('input', invalidateBatchCalculation);
+batchItemsContainer.addEventListener('change', (event) => {
+    if (event.target.matches('[data-field="itemId"]')) {
+        syncBatchRowWithInventory(event.target.closest('.batch-item-row'));
+    }
+    invalidateBatchCalculation();
+});
+
+registerFromBatchButton.addEventListener('click', () => navigateToWorkspaceView('register'));
 
 batchItemsContainer.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-remove-batch-item]');
@@ -508,9 +584,10 @@ batchItemsContainer.addEventListener('click', (event) => {
     const rows = batchItemsContainer.querySelectorAll('.batch-item-row');
     const row = button.closest('.batch-item-row');
     if (rows.length === 1) {
-        row.querySelector('[data-field="itemName"]').value = '';
+        row.querySelector('[data-field="itemId"]').value = '';
         row.querySelector('[data-field="buyingPrice"]').value = '';
         row.querySelector('[data-field="sellingPrice"]').value = '';
+        row.querySelector('[data-field="quantity"]').value = '1';
         row.querySelector('[data-field="expense"]').value = '0';
     } else {
         row.remove();
@@ -523,27 +600,32 @@ batchForm.addEventListener('submit', (event) => {
     const rows = Array.from(batchItemsContainer.querySelectorAll('.batch-item-row'));
     const entries = [];
     for (const row of rows) {
-        const nameInput = row.querySelector('[data-field="itemName"]');
+        const itemSelect = row.querySelector('[data-field="itemId"]');
         const buyingInput = row.querySelector('[data-field="buyingPrice"]');
         const sellingInput = row.querySelector('[data-field="sellingPrice"]');
+        const quantityInput = row.querySelector('[data-field="quantity"]');
         const expenseInput = row.querySelector('[data-field="expense"]');
+        const item = items.find((registeredItem) => registeredItem._id === itemSelect.value);
         const entry = {
-            itemName: nameInput.value.trim(),
-            buyingPrice: Number(buyingInput.value),
+            itemId: itemSelect.value,
+            itemName: item ? item.itemName : '',
+            buyingPrice: item ? Number(item.buyingPrice) : Number.NaN,
             sellingPrice: Number(sellingInput.value),
+            quantity: Number(quantityInput.value),
             expense: expenseInput.value.trim() ? Number(expenseInput.value) : 0
         };
 
-        if (!entry.itemName || !buyingInput.value.trim() || !sellingInput.value.trim() ||
+        if (!entry.itemId || !buyingInput.value.trim() || !sellingInput.value.trim() ||
             !Number.isFinite(entry.buyingPrice) || entry.buyingPrice < 0 ||
             !Number.isFinite(entry.sellingPrice) || entry.sellingPrice < 0 ||
+            !Number.isSafeInteger(entry.quantity) || entry.quantity < 1 || entry.quantity > 1000000 ||
             !Number.isFinite(entry.expense) || entry.expense < 0) {
-            setNotice('Enter an item name and valid non-negative buying and selling prices for every row.', true);
-            const invalidInput = !entry.itemName ? nameInput
-                : !buyingInput.value.trim() || !Number.isFinite(entry.buyingPrice) || entry.buyingPrice < 0
-                    ? buyingInput
-                    : !sellingInput.value.trim() || !Number.isFinite(entry.sellingPrice) || entry.sellingPrice < 0
-                        ? sellingInput
+            setNotice('Select a registered item and enter valid selling price, quantity, and expense values for every row.', true);
+            const invalidInput = !entry.itemId ? itemSelect
+                : !sellingInput.value.trim() || !Number.isFinite(entry.sellingPrice) || entry.sellingPrice < 0
+                    ? sellingInput
+                    : !Number.isSafeInteger(entry.quantity) || entry.quantity < 1 || entry.quantity > 1000000
+                        ? quantityInput
                         : expenseInput;
             invalidInput.focus();
             return;
@@ -552,8 +634,8 @@ batchForm.addEventListener('submit', (event) => {
     }
 
     const totals = entries.reduce((result, entry) => ({
-        buyingCost: result.buyingCost + entry.buyingPrice,
-        sellingRevenue: result.sellingRevenue + entry.sellingPrice,
+        buyingCost: result.buyingCost + entry.buyingPrice * entry.quantity,
+        sellingRevenue: result.sellingRevenue + entry.sellingPrice * entry.quantity,
         expense: result.expense + entry.expense
     }), { buyingCost: 0, sellingRevenue: 0, expense: 0 });
     const netProfit = totals.sellingRevenue - totals.buyingCost - totals.expense;
@@ -563,16 +645,7 @@ batchForm.addEventListener('submit', (event) => {
     }
 
     currentBatchCalculation = { items: entries, ...totals, netProfit };
-    const isProfit = netProfit > 0;
-    const isLoss = netProfit < 0;
-    batchResult.classList.remove('hidden', 'profit-positive', 'profit-negative', 'profit-even');
-    batchResult.classList.add(isProfit ? 'profit-positive' : isLoss ? 'profit-negative' : 'profit-even');
-    batchResultLabel.textContent = isProfit ? 'Overall profit' : isLoss ? 'Overall loss' : 'Overall break-even';
-    batchNetProfitOutput.textContent = `${isProfit ? '+' : ''}${formatMoney(netProfit)}`;
-    batchBuyingTotal.textContent = formatMoney(totals.buyingCost);
-    batchSellingTotal.textContent = formatMoney(totals.sellingRevenue);
-    batchExpenseTotal.textContent = formatMoney(totals.expense);
-    saveBatchCalculationButton.disabled = false;
+    renderBatchCalculation();
     setNotice('');
 });
 
@@ -622,6 +695,9 @@ capitalForm.addEventListener('submit', async (event) => {
         startingCapital = Number(result.startingCapital);
         startingCapitalInput.value = formatMoney(startingCapital);
         renderCapitalSummary();
+        if (currentBatchCalculation) {
+            renderBatchCalculation();
+        }
         setNotice('Starting capital saved.');
     } catch (error) {
         setNotice(error.message, true);
@@ -785,5 +861,4 @@ async function restoreSession() {
 }
 
 setAuthMode('login');
-addBatchItem();
 restoreSession();

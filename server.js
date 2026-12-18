@@ -407,34 +407,86 @@ app.post('/api/calculations/batch', async (req, res) => {
 
     const entries = [];
     for (const [index, entry] of body.items.entries()) {
+        const itemId = entry && entry.itemId !== undefined && entry.itemId !== null
+            ? entry.itemId
+            : null;
         const itemName = entry && typeof entry.itemName === 'string' ? entry.itemName.trim() : '';
-        const buyingPrice = parseAmount(entry && entry.buyingPrice);
+        const buyingPrice = itemId === null ? parseAmount(entry && entry.buyingPrice) : null;
         const sellingPrice = parseAmount(entry && entry.sellingPrice);
         const expense = !entry || entry.expense === undefined || entry.expense === null ||
             entry.expense === '' ? 0 : parseAmount(entry.expense);
-        if (!itemName || itemName.length > 120 || buyingPrice === null ||
-            sellingPrice === null || expense === null) {
+        const quantity = entry && entry.quantity !== undefined ? parseAmount(entry.quantity) : 1;
+        const validItemId = itemId === null ||
+            (typeof itemId === 'string' && mongoose.isValidObjectId(itemId));
+        const validLegacyItem = itemId !== null ||
+            (itemName && itemName.length <= 120 && buyingPrice !== null);
+        if (!validItemId || !validLegacyItem || sellingPrice === null || expense === null ||
+            quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000) {
             return res.status(400).json({
-                message: `Enter a name and valid non-negative prices for item ${index + 1}.`
+                message: `Select a registered item and enter valid selling price, quantity, and expense values for item ${index + 1}.`
             });
         }
-        entries.push({ itemName, buyingPrice, sellingPrice, expense });
-    }
-
-    const totals = entries.reduce((result, entry) => ({
-        totalBuyingCost: result.totalBuyingCost + entry.buyingPrice,
-        totalSellingRevenue: result.totalSellingRevenue + entry.sellingPrice,
-        totalExpense: result.totalExpense + entry.expense
-    }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
-    const netProfit = totals.totalSellingRevenue - totals.totalBuyingCost - totals.totalExpense;
-    if (![...Object.values(totals), netProfit].every(Number.isFinite)) {
-        return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
+        entries.push({
+            itemId,
+            itemName,
+            buyingPrice,
+            sellingPrice,
+            quantity,
+            expense
+        });
     }
 
     try {
+        const registeredItemIds = [...new Set(entries
+            .filter((entry) => entry.itemId !== null)
+            .map((entry) => entry.itemId))];
+        const registeredItems = registeredItemIds.length > 0
+            ? await Item.find({
+                _id: { $in: registeredItemIds },
+                userId: req.userId
+            }).select('_id itemName buyingPrice')
+            : [];
+        const registeredItemsById = new Map(
+            registeredItems.map((item) => [item._id.toString(), item])
+        );
+        const resolvedEntries = [];
+
+        for (const entry of entries) {
+            if (entry.itemId === null) {
+                resolvedEntries.push(entry);
+                continue;
+            }
+
+            const registeredItem = registeredItemsById.get(entry.itemId);
+            if (!registeredItem) {
+                return res.status(404).json({ message: 'A selected registered item was not found.' });
+            }
+            resolvedEntries.push({
+                itemId: registeredItem._id,
+                itemName: registeredItem.itemName,
+                buyingPrice: registeredItem.buyingPrice,
+                sellingPrice: entry.sellingPrice,
+                quantity: entry.quantity,
+                expense: entry.expense
+            });
+        }
+
+        const totals = resolvedEntries.reduce((result, entry) => ({
+            totalBuyingCost: result.totalBuyingCost + entry.buyingPrice * entry.quantity,
+            totalSellingRevenue: result.totalSellingRevenue + entry.sellingPrice * entry.quantity,
+            totalExpense: result.totalExpense + entry.expense
+        }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
+        const netProfit = totals.totalSellingRevenue - totals.totalBuyingCost - totals.totalExpense;
+        if (![...Object.values(totals), netProfit].every(Number.isFinite)) {
+            return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
+        }
+
         const calculationSummary = await CalculationSummary.create({
             userId: req.userId,
-            items: entries,
+            items: resolvedEntries.map(({ itemId, ...entry }) => ({
+                ...(itemId ? { itemId } : {}),
+                ...entry
+            })),
             ...totals,
             netProfit
         });

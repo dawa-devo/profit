@@ -119,7 +119,7 @@
             <div class="entry-actions">
               <button type="submit" class="button button-primary">Store / Save to inventory</button>
               <button type="button" id="calculateItemEntry" class="button button-outline">
-                Calculate without saving
+                Open batch calculator
               </button>
             </div>
           </form>
@@ -150,15 +150,24 @@
             </div>
           </div>
 
-          <form id="batchForm">
+          <div id="batchEmptyInventory" class="batch-empty-inventory hidden">
+            <p>No registered items are available for a batch yet.</p>
+            <p>Register inventory items first, then select them here to calculate their profit or loss.</p>
+            <button type="button" id="registerFromBatch" class="button button-outline">
+              Go to Item Registration
+            </button>
+          </div>
+
+          <form id="batchForm" class="hidden">
             <div id="batchItems" class="batch-items"></div>
             <div class="batch-actions">
               <button type="button" id="addBatchItem" class="button button-outline">+ Add Item</button>
-              <button type="submit" class="button button-primary">Calculate Total</button>
+              <button type="submit" class="button button-primary">Calculate All / Calculate Total</button>
             </div>
           </form>
 
           <div id="batchResult" class="result-box batch-result hidden" aria-live="polite">
+            <p id="batchProfitBadge" class="profit-status-badge"></p>
             <p id="batchResultLabel" class="result-label"></p>
             <p class="result-amount"><span id="batchNetProfit">0.00</span><span class="currency">ETB</span></p>
             <div class="batch-totals">
@@ -166,12 +175,27 @@
               <div><span>Total selling revenue</span><strong><span id="batchSellingTotal">0.00</span> ETB</strong></div>
               <div><span>Total expenses</span><strong><span id="batchExpenseTotal">0.00</span> ETB</strong></div>
             </div>
+            <div class="batch-capital-comparison" aria-label="Starting capital comparison">
+              <div>
+                <span>Starting capital</span>
+                <strong><span id="batchStartingCapital">0.00</span> ETB</strong>
+              </div>
+              <div>
+                <span>Capital after buying cost</span>
+                <strong><span id="batchCapitalAfterCost">0.00</span> ETB</strong>
+                <small id="batchCapitalCostStatus"></small>
+              </div>
+              <div>
+                <span>Projected capital after batch</span>
+                <strong><span id="batchProjectedCapital">0.00</span> ETB</strong>
+              </div>
+            </div>
             <button type="button" id="saveBatchCalculation" class="button button-secondary" disabled>
               Save summary to history
             </button>
           </div>
 
-          <details class="quick-calculation">
+          <details id="quickCalculation" class="quick-calculation hidden">
             <summary>Calculate one registered item</summary>
             <form id="calculationForm">
               <div class="form-group">

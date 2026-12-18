@@ -187,7 +187,7 @@ h1 {
 
 .batch-item-row {
     display: grid;
-    grid-template-columns: minmax(90px, 1.4fr) repeat(3, minmax(58px, 0.8fr)) auto;
+    grid-template-columns: minmax(150px, 1.5fr) repeat(4, minmax(78px, 0.8fr)) auto;
     align-items: end;
     gap: 8px;
     padding: 12px;
@@ -205,7 +205,8 @@ h1 {
     font-size: 0.73rem;
 }
 
-.batch-item-row input {
+.batch-item-row input,
+.batch-item-row select {
     padding-right: 7px;
     padding-left: 7px;
 }
@@ -227,6 +228,75 @@ h1 {
 
 .batch-result {
     margin-top: 18px;
+}
+
+.profit-status-badge {
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    margin-bottom: 12px;
+    padding: 5px 12px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 850;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.batch-capital-comparison {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+    text-align: left;
+}
+
+.batch-capital-comparison > div {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+}
+
+.batch-capital-comparison span,
+.batch-capital-comparison small {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.batch-capital-comparison span {
+    margin-bottom: 6px;
+    font-size: 0.78rem;
+}
+
+.batch-capital-comparison strong {
+    font-size: 0.95rem;
+}
+
+.batch-capital-comparison small {
+    margin-top: 5px;
+    font-size: 0.72rem;
+}
+
+.batch-empty-inventory {
+    padding: 20px;
+    border: 1px solid #dce5f4;
+    border-radius: 10px;
+    background: #f8faff;
+    color: #39465c;
+}
+
+.batch-empty-inventory p {
+    margin-bottom: 8px;
+}
+
+.batch-empty-inventory p:first-child {
+    font-weight: 750;
+}
+
+.batch-empty-inventory .button {
+    margin-top: 8px;
 }
 
 .batch-totals {
@@ -711,7 +781,8 @@ td {
 
     .entry-actions,
     .batch-actions,
-    .batch-totals {
+    .batch-totals,
+    .batch-capital-comparison {
         grid-template-columns: 1fr;
     }
 

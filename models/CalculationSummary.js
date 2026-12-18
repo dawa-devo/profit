@@ -1,9 +1,18 @@
 const mongoose = require('mongoose');
 
 const summaryItemSchema = new mongoose.Schema({
+    itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
     itemName: { type: String, required: true, trim: true, maxlength: 120 },
     buyingPrice: { type: Number, required: true, min: 0 },
     sellingPrice: { type: Number, required: true, min: 0 },
+    quantity: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 1000000,
+        validate: { validator: Number.isSafeInteger, message: 'Quantity must be a whole number.' },
+        default: 1
+    },
     expense: { type: Number, required: true, min: 0, default: 0 }
 }, { _id: false });
 
