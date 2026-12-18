@@ -13,6 +13,12 @@ const loginModeButton = document.getElementById('loginModeButton');
 const registerModeButton = document.getElementById('registerModeButton');
 const dashboardView = document.getElementById('dashboardView');
 const sessionControls = document.getElementById('sessionControls');
+const registrationViewButton = document.getElementById('registrationViewButton');
+const batchViewButton = document.getElementById('batchViewButton');
+const capitalCard = document.getElementById('capitalCard');
+const registrationCard = document.getElementById('registrationCard');
+const batchCard = document.getElementById('batchCard');
+const historyCard = document.getElementById('historyCard');
 const currentUsername = document.getElementById('currentUsername');
 const logoutButton = document.getElementById('logoutButton');
 const calculateItemEntryButton = document.getElementById('calculateItemEntry');
@@ -122,7 +128,31 @@ function showDashboard(user) {
     dashboardView.classList.remove('hidden');
     sessionControls.classList.remove('hidden');
     currentUsername.textContent = user.username;
+    const view = location.hash === '#batch' ? 'batch' : 'register';
+    setWorkspaceView(view);
+    if (location.hash !== `#${view}`) {
+        history.replaceState(null, '', `${location.pathname}${location.search}#${view}`);
+    }
     setNotice('');
+}
+
+function setWorkspaceView(view) {
+    const isRegistrationView = view === 'register';
+    capitalCard.classList.toggle('hidden', !isRegistrationView);
+    registrationCard.classList.toggle('hidden', !isRegistrationView);
+    batchCard.classList.toggle('hidden', isRegistrationView);
+    historyCard.classList.toggle('hidden', isRegistrationView);
+    registrationViewButton.classList.toggle('active', isRegistrationView);
+    batchViewButton.classList.toggle('active', !isRegistrationView);
+    registrationViewButton.setAttribute('aria-selected', String(isRegistrationView));
+    batchViewButton.setAttribute('aria-selected', String(!isRegistrationView));
+}
+
+function navigateToWorkspaceView(view) {
+    setWorkspaceView(view);
+    if (location.hash !== `#${view}`) {
+        location.hash = view;
+    }
 }
 
 function clearDashboardData() {
@@ -361,6 +391,7 @@ function sendRegistrationEntryToCalculator() {
     }
 
     invalidateBatchCalculation();
+    navigateToWorkspaceView('batch');
     batchForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const focusField = !itemName
         ? 'itemName'
@@ -448,6 +479,14 @@ logoutButton.addEventListener('click', () => {
     setAuthMode('login');
     showAuth('You have logged out.', false);
     authUsernameInput.focus();
+});
+
+registrationViewButton.addEventListener('click', () => navigateToWorkspaceView('register'));
+batchViewButton.addEventListener('click', () => navigateToWorkspaceView('batch'));
+window.addEventListener('hashchange', () => {
+    if (location.hash === '#register' || location.hash === '#batch') {
+        setWorkspaceView(location.hash.slice(1));
+    }
 });
 
 calculateItemEntryButton.addEventListener('click', sendRegistrationEntryToCalculator);

@@ -15,6 +15,12 @@
         <p class="subtitle">Keep item records separate from your on-demand profit calculations.</p>
       </div>
       <div id="sessionControls" class="session-controls hidden">
+        <nav class="workspace-navigation" role="tablist" aria-label="Workspace views">
+          <button type="button" id="registrationViewButton" class="workspace-tab active"
+            role="tab" aria-selected="true" aria-controls="registrationCard">Item Registration</button>
+          <button type="button" id="batchViewButton" class="workspace-tab"
+            role="tab" aria-selected="false" aria-controls="batchCard">Calculate a Batch</button>
+        </nav>
         <span id="currentUsername" class="current-username"></span>
         <button type="button" id="logoutButton" class="button button-outline">Log out</button>
       </div>
@@ -54,7 +60,7 @@
     <div id="dashboardView" class="hidden">
       <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
 
-      <section class="card capital-card" aria-labelledby="capitalHeading">
+      <section class="card capital-card" id="capitalCard" aria-labelledby="capitalHeading">
         <div class="section-heading">
           <span class="step-number">ETB</span>
           <div>
@@ -87,7 +93,7 @@
       </section>
 
       <div class="workspace">
-        <section class="card" aria-labelledby="registrationHeading">
+        <section class="card" id="registrationCard" aria-labelledby="registrationHeading">
           <div class="section-heading">
             <span class="step-number">01</span>
             <div>
@@ -135,7 +141,7 @@
           </div>
         </section>
 
-        <section class="card" aria-labelledby="calculationHeading">
+        <section class="card hidden" id="batchCard" aria-labelledby="calculationHeading">
           <div class="section-heading">
             <span class="step-number">02</span>
             <div>
@@ -201,7 +207,7 @@
         </section>
       </div>
 
-      <section class="card history-card" aria-labelledby="historyHeading">
+      <section class="card history-card hidden" id="historyCard" aria-labelledby="historyHeading">
         <div class="section-heading">
           <span class="step-number">03</span>
           <div>
