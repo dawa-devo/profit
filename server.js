@@ -296,6 +296,9 @@ app.post('/api/items', async (req, res) => {
     const parsedBuyingPrice = parseAmount(buyingPrice);
     const hasSellingPrice = sellingPrice !== undefined && sellingPrice !== null && sellingPrice !== '';
     const parsedSellingPrice = hasSellingPrice ? parseAmount(sellingPrice) : null;
+    const quantity = body.quantity === undefined || body.quantity === null || body.quantity === ''
+        ? 1
+        : parseAmount(body.quantity);
     const parsedPurchaseDate = parsePurchaseDate(purchaseDate);
     const trimmedItemName = typeof itemName === 'string' ? itemName.trim() : '';
     const validationErrors = {};
@@ -320,6 +323,10 @@ app.post('/api/items', async (req, res) => {
         validationErrors.sellingPrice = 'Enter an expected selling price for the seller item.';
     }
 
+    if (quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000) {
+        validationErrors.quantity = 'Enter a whole quantity between 1 and 1000000.';
+    }
+
     if (!parsedPurchaseDate) {
         validationErrors.purchaseDate =
             'Enter a real date as YYYY-MM-DD or MM/DD/YYYY (month/day/year).';
@@ -339,6 +346,7 @@ app.post('/api/items', async (req, res) => {
             itemName: trimmedItemName,
             buyingPrice: parsedBuyingPrice,
             ...(hasSellingPrice ? { sellingPrice: parsedSellingPrice } : {}),
+            quantity,
             purchaseDate: parsedPurchaseDate
         });
         res.status(201).json(item);
@@ -355,6 +363,53 @@ app.post('/api/items', async (req, res) => {
 
         console.error('Unable to save item:', error);
         res.status(500).json({ message: 'Unable to save the item.' });
+    }
+});
+
+app.post('/api/items/batch', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (parseWorkspaceRole(body.role) !== 'seller') {
+        return res.status(400).json({ message: 'Seller batch registration requires role "seller".' });
+    }
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
+        return res.status(400).json({ message: 'Provide between 1 and 100 seller items to register.' });
+    }
+
+    const records = [];
+    for (const [index, entry] of body.items.entries()) {
+        const itemName = entry && typeof entry.itemName === 'string' ? entry.itemName.trim() : '';
+        const buyingPrice = parseAmount(entry && entry.buyingPrice);
+        const sellingPrice = parseAmount(entry && entry.sellingPrice);
+        const quantity = entry && entry.quantity !== undefined && entry.quantity !== null &&
+            entry.quantity !== '' ? parseAmount(entry.quantity) : 1;
+        const purchaseDate = parsePurchaseDate(entry && entry.purchaseDate);
+        if (!itemName || itemName.length > 120 || buyingPrice === null || sellingPrice === null ||
+            quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 ||
+            quantity > 1000000 || !purchaseDate) {
+            return res.status(400).json({
+                message: `Enter a name, valid prices, date, and whole quantity for seller item ${index + 1}.`
+            });
+        }
+        records.push({
+            userId: req.userId,
+            role: 'seller',
+            itemName,
+            buyingPrice,
+            sellingPrice,
+            quantity,
+            purchaseDate
+        });
+    }
+
+    try {
+        const items = await Item.insertMany(records);
+        return res.status(201).json({ items });
+    } catch (error) {
+        if (error.name === 'ValidationError') {
+            return res.status(400).json({ message: 'One or more seller items did not pass model validation.' });
+        }
+        console.error('Unable to save seller items:', error);
+        return res.status(500).json({ message: 'Unable to save seller items.' });
     }
 });
 

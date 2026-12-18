@@ -294,27 +294,15 @@
               <span class="step-number">01</span>
               <div>
                 <p class="eyebrow">YOUR INVENTORY</p>
-                <h2 id="sellerRegistrationHeading">Register an item to sell</h2>
+                <h2 id="sellerRegistrationHeading">Register items to sell</h2>
               </div>
             </div>
             <form id="sellerItemForm">
-              <div class="form-group">
-                <label for="sellerItemName">Item type / name</label>
-                <input type="text" id="sellerItemName" maxlength="120" placeholder="e.g. Running shoes" required>
+              <div id="sellerRegistrationRows" class="seller-registration-rows"></div>
+              <div class="seller-registration-actions">
+                <button type="button" id="addSellerItemRow" class="button button-outline">+ Add Item Row</button>
+                <button type="submit" class="button button-primary">Save All Items</button>
               </div>
-              <div class="form-group">
-                <label for="sellerBuyingPrice">Price taken from owner (ETB)</label>
-                <input type="number" id="sellerBuyingPrice" min="0" step="0.01" placeholder="0.00" required>
-              </div>
-              <div class="form-group">
-                <label for="sellerSellingPrice">Expected selling price (ETB)</label>
-                <input type="number" id="sellerSellingPrice" min="0" step="0.01" placeholder="0.00" required>
-              </div>
-              <div class="form-group">
-                <label for="sellerPurchaseDate">Date taken</label>
-                <input type="date" id="sellerPurchaseDate" required>
-              </div>
-              <button type="submit" class="button button-primary">Save seller item</button>
             </form>
 
             <div class="table-container item-list">
@@ -325,6 +313,7 @@
                     <th scope="col">Item</th>
                     <th scope="col">Price taken</th>
                     <th scope="col">Selling price</th>
+                    <th scope="col">Quantity</th>
                     <th scope="col">Date taken</th>
                     <th scope="col"><span class="visually-hidden">Actions</span></th>
                   </tr>
@@ -340,36 +329,31 @@
               <span class="step-number">02</span>
               <div>
                 <p class="eyebrow">SALES RESULTS</p>
-                <h2 id="sellerCalculationHeading">Calculate a sale</h2>
+                <h2 id="sellerCalculationHeading">Calculate all registered items</h2>
               </div>
             </div>
-            <form id="sellerCalculationForm">
-              <div class="form-group">
-                <label for="sellerCalculationItem">Your registered item</label>
-                <select id="sellerCalculationItem" required>
-                  <option value="">Choose an item</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="sellerCalculationBuyingPrice">Price taken (ETB)</label>
-                <input type="text" id="sellerCalculationBuyingPrice" placeholder="Select an item" readonly>
-              </div>
-              <div class="form-group">
-                <label for="sellerCalculationSellingPrice">Actual selling price (ETB)</label>
-                <input type="number" id="sellerCalculationSellingPrice" min="0" step="0.01" placeholder="0.00" required>
-              </div>
-              <div class="form-group">
-                <label for="sellerCalculationExpense">Additional expense (ETB)</label>
-                <input type="number" id="sellerCalculationExpense" min="0" step="0.01" value="0" required>
-              </div>
-              <button type="submit" class="button button-primary">Calculate sale</button>
+            <div id="sellerCalculationEmpty" class="batch-empty-inventory hidden">
+              <p>No registered seller items are available to calculate yet.</p>
+              <p>Add seller items first, then calculate their results together.</p>
+              <button type="button" id="sellerRegistrationPromptButton" class="button button-outline">
+                Go to item registration
+              </button>
+            </div>
+            <form id="sellerCalculationForm" class="hidden">
+              <div id="sellerCalculationItems" class="seller-calculation-items"></div>
+              <button type="submit" class="button button-primary">Calculate All Registered Items</button>
             </form>
             <div id="sellerResultBox" class="result-box hidden" aria-live="polite">
+              <p id="sellerProfitBadge" class="profit-status-badge"></p>
               <p id="sellerResultLabel" class="result-label"></p>
               <p class="result-amount"><span id="sellerNetProfit">0.00</span><span class="currency">ETB</span></p>
-              <p id="sellerResultFormula" class="result-formula"></p>
+              <div class="batch-totals seller-batch-totals">
+                <div><span>Total Price Taken / Cost</span><strong><span id="sellerTotalBuyingCost">0.00</span> ETB</strong></div>
+                <div><span>Total Selling Revenue</span><strong><span id="sellerTotalSellingRevenue">0.00</span> ETB</strong></div>
+                <div><span>Total Expenses</span><strong><span id="sellerTotalExpenses">0.00</span> ETB</strong></div>
+              </div>
               <button type="button" id="saveSellerCalculation" class="button button-secondary" disabled>
-                Save sale to history
+                Save combined calculation to history
               </button>
             </div>
           </section>

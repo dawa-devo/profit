@@ -73,21 +73,21 @@ const calculationsTableBody = document.getElementById('calculationsTableBody');
 const emptyItems = document.getElementById('emptyItems');
 const emptyCalculations = document.getElementById('emptyCalculations');
 const sellerItemForm = document.getElementById('sellerItemForm');
-const sellerItemNameInput = document.getElementById('sellerItemName');
-const sellerBuyingPriceInput = document.getElementById('sellerBuyingPrice');
-const sellerSellingPriceInput = document.getElementById('sellerSellingPrice');
-const sellerPurchaseDateInput = document.getElementById('sellerPurchaseDate');
+const sellerRegistrationRows = document.getElementById('sellerRegistrationRows');
+const addSellerItemRowButton = document.getElementById('addSellerItemRow');
 const sellerItemsTableBody = document.getElementById('sellerItemsTableBody');
 const sellerEmptyItems = document.getElementById('sellerEmptyItems');
 const sellerCalculationForm = document.getElementById('sellerCalculationForm');
-const sellerCalculationItemSelect = document.getElementById('sellerCalculationItem');
-const sellerCalculationBuyingPriceInput = document.getElementById('sellerCalculationBuyingPrice');
-const sellerCalculationSellingPriceInput = document.getElementById('sellerCalculationSellingPrice');
-const sellerCalculationExpenseInput = document.getElementById('sellerCalculationExpense');
+const sellerCalculationEmpty = document.getElementById('sellerCalculationEmpty');
+const sellerCalculationItemsContainer = document.getElementById('sellerCalculationItems');
+const sellerRegistrationPromptButton = document.getElementById('sellerRegistrationPromptButton');
 const sellerResultBox = document.getElementById('sellerResultBox');
+const sellerProfitBadge = document.getElementById('sellerProfitBadge');
 const sellerResultLabel = document.getElementById('sellerResultLabel');
 const sellerNetProfitOutput = document.getElementById('sellerNetProfit');
-const sellerResultFormula = document.getElementById('sellerResultFormula');
+const sellerTotalBuyingCost = document.getElementById('sellerTotalBuyingCost');
+const sellerTotalSellingRevenue = document.getElementById('sellerTotalSellingRevenue');
+const sellerTotalExpenses = document.getElementById('sellerTotalExpenses');
 const saveSellerCalculationButton = document.getElementById('saveSellerCalculation');
 const sellerCalculationsTableBody = document.getElementById('sellerCalculationsTableBody');
 const sellerEmptyCalculations = document.getElementById('sellerEmptyCalculations');
@@ -102,7 +102,9 @@ let calculations = [];
 let startingCapital = 0;
 let currentCalculation = null;
 let currentBatchCalculation = null;
+let currentSellerBatchCalculation = null;
 let batchRowCount = 0;
+let sellerRegistrationRowCount = 0;
 
 function formatMoney(value) {
     return Number(value).toFixed(2);
@@ -231,32 +233,34 @@ function clearRoleData() {
     items = [];
     calculations = [];
     currentCalculation = null;
+    invalidateCalculation();
     invalidateBatchCalculation();
     batchItemsContainer.replaceChildren();
     batchRowCount = 0;
     updateBatchInventory();
     itemForm.reset();
     sellerItemForm.reset();
+    sellerRegistrationRows.replaceChildren();
+    sellerRegistrationRowCount = 0;
+    addSellerRegistrationRow();
     calculationForm.reset();
     sellerCalculationForm.reset();
     purchaseDateInput.value = localDateString();
-    sellerPurchaseDateInput.value = localDateString();
     itemsTableBody.replaceChildren();
     sellerItemsTableBody.replaceChildren();
     calculationsTableBody.replaceChildren();
     sellerCalculationsTableBody.replaceChildren();
+    sellerCalculationItemsContainer.replaceChildren();
+    sellerCalculationEmpty.classList.remove('hidden');
+    sellerCalculationForm.classList.add('hidden');
     emptyItems.classList.remove('hidden');
     sellerEmptyItems.classList.remove('hidden');
     emptyCalculations.classList.remove('hidden');
     sellerEmptyCalculations.classList.remove('hidden');
     calculationItemSelect.replaceChildren(new Option('Choose an item', ''));
-    sellerCalculationItemSelect.replaceChildren(new Option('Choose an item', ''));
     calculationBuyingPriceInput.value = '';
-    sellerCalculationBuyingPriceInput.value = '';
     resultBox.classList.add('hidden');
-    sellerResultBox.classList.add('hidden');
     saveCalculationButton.disabled = true;
-    saveSellerCalculationButton.disabled = true;
 }
 
 async function loadRoleData(role) {
@@ -327,8 +331,13 @@ function makeCell(value) {
 function invalidateCalculation() {
     currentCalculation = null;
     resultBox.classList.add('hidden');
-    sellerResultBox.classList.add('hidden');
     saveCalculationButton.disabled = true;
+    invalidateSellerBatchCalculation();
+}
+
+function invalidateSellerBatchCalculation() {
+    currentSellerBatchCalculation = null;
+    sellerResultBox.classList.add('hidden');
     saveSellerCalculationButton.disabled = true;
 }
 
@@ -358,7 +367,6 @@ function renderItems(preferredItemId) {
             : '';
         updateSelectedItemPrice();
     } else {
-        const selectedItemId = preferredItemId || sellerCalculationItemSelect.value;
         sellerItemsTableBody.replaceChildren();
         for (const item of items) {
             const row = document.createElement('tr');
@@ -366,17 +374,14 @@ function renderItems(preferredItemId) {
                 makeCell(item.itemName),
                 makeCell(formatMoney(item.buyingPrice)),
                 makeCell(item.sellingPrice === undefined ? '—' : formatMoney(item.sellingPrice)),
+                makeCell(String(item.quantity || 1)),
                 makeCell(formatDate(item.purchaseDate))
             );
             row.append(makeItemDeleteButton(item._id));
             sellerItemsTableBody.append(row);
         }
         sellerEmptyItems.classList.toggle('hidden', items.length > 0);
-        populateItemSelect(sellerCalculationItemSelect);
-        sellerCalculationItemSelect.value = items.some((item) => item._id === selectedItemId)
-            ? selectedItemId
-            : '';
-        updateSellerSelectedItemPrice(Boolean(preferredItemId));
+        renderSellerCalculationItems();
     }
 }
 
@@ -389,6 +394,97 @@ function makeItemDeleteButton(itemId) {
     deleteButton.textContent = 'Delete';
     actionCell.append(deleteButton);
     return actionCell;
+}
+
+function addSellerRegistrationRow() {
+    const row = document.createElement('div');
+    row.className = 'seller-registration-row';
+    const fields = [
+        { name: 'itemName', label: 'Item name / type', type: 'text', placeholder: 'e.g. Coffee', required: true },
+        { name: 'buyingPrice', label: 'Price taken (ETB)', type: 'number', placeholder: '0.00', required: true },
+        { name: 'sellingPrice', label: 'Expected selling price (ETB)', type: 'number', placeholder: '0.00', required: true },
+        { name: 'quantity', label: 'Quantity', type: 'number', placeholder: '1', required: true, value: '1' },
+        { name: 'purchaseDate', label: 'Date taken', type: 'date', required: true, value: localDateString() }
+    ];
+
+    for (const field of fields) {
+        const group = document.createElement('div');
+        group.className = 'form-group';
+        const label = document.createElement('label');
+        label.textContent = field.label;
+        const input = document.createElement('input');
+        input.type = field.type;
+        input.dataset.field = field.name;
+        input.required = field.required;
+        if (field.type === 'number') {
+            input.min = field.name === 'quantity' ? '1' : '0';
+            input.step = field.name === 'quantity' ? '1' : '0.01';
+        }
+        if (field.placeholder) input.placeholder = field.placeholder;
+        if (field.value) input.value = field.value;
+        label.htmlFor = `seller-${field.name}-${sellerRegistrationRowCount}`;
+        input.id = label.htmlFor;
+        group.append(label, input);
+        row.append(group);
+    }
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'button button-outline seller-remove-row';
+    removeButton.dataset.removeSellerRegistrationRow = '';
+    removeButton.textContent = 'Remove';
+    removeButton.setAttribute('aria-label', `Remove seller item row ${sellerRegistrationRowCount + 1}`);
+    row.append(removeButton);
+    sellerRegistrationRowCount += 1;
+    sellerRegistrationRows.append(row);
+    return row;
+}
+
+function renderSellerCalculationItems() {
+    sellerCalculationItemsContainer.replaceChildren();
+    invalidateSellerBatchCalculation();
+    const hasItems = items.length > 0;
+    sellerCalculationEmpty.classList.toggle('hidden', hasItems);
+    sellerCalculationForm.classList.toggle('hidden', !hasItems);
+    if (!hasItems) return;
+
+    for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'seller-calculation-row';
+        row.dataset.itemId = item._id;
+        const identity = document.createElement('div');
+        identity.className = 'seller-calculation-identity';
+        const name = document.createElement('strong');
+        name.textContent = item.itemName;
+        const cost = document.createElement('span');
+        cost.textContent = `Price taken: ${formatMoney(item.buyingPrice)} ETB`;
+        identity.append(name, cost);
+        row.append(identity);
+
+        const fields = [
+            { name: 'sellingPrice', label: 'Actual selling price (ETB)', value: item.sellingPrice ?? '', min: '0', step: '0.01', required: true },
+            { name: 'quantity', label: 'Quantity', value: item.quantity || 1, min: '1', step: '1', required: true },
+            { name: 'expense', label: 'Additional expense (ETB)', value: '0', min: '0', step: '0.01', required: true }
+        ];
+        for (const field of fields) {
+            const group = document.createElement('div');
+            group.className = 'form-group';
+            const label = document.createElement('label');
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.dataset.field = field.name;
+            input.value = field.value;
+            input.min = field.min;
+            input.step = field.step;
+            input.required = field.required;
+            label.textContent = field.label;
+            label.htmlFor = `seller-calc-${field.name}-${item._id}`;
+            input.id = label.htmlFor;
+            group.append(label, input);
+            row.append(group);
+        }
+        sellerCalculationItemsContainer.append(row);
+    }
 }
 
 function populateItemSelect(select) {
@@ -404,17 +500,6 @@ function updateSelectedItemPrice() {
     sellingPriceInput.value = item && item.sellingPrice !== undefined
         ? formatMoney(item.sellingPrice)
         : '';
-    invalidateCalculation();
-}
-
-function updateSellerSelectedItemPrice(useRegisteredSellingPrice = false) {
-    const item = items.find((entry) => entry._id === sellerCalculationItemSelect.value);
-    sellerCalculationBuyingPriceInput.value = item ? formatMoney(item.buyingPrice) : '';
-    if (useRegisteredSellingPrice || !item) {
-        sellerCalculationSellingPriceInput.value = item && item.sellingPrice !== undefined
-            ? formatMoney(item.sellingPrice)
-            : '';
-    }
     invalidateCalculation();
 }
 
@@ -646,16 +731,6 @@ function showCalculation(netProfit, buyingPrice, sellingPrice, expense) {
     resultLabel.textContent = outcome;
     netProfitOutput.textContent = `${netProfit > 0 ? '+' : ''}${formatMoney(netProfit)}`;
     resultFormula.textContent =
-        `${formatMoney(sellingPrice)} − (${formatMoney(buyingPrice)} + ${formatMoney(expense)})`;
-}
-
-function showSellerCalculation(netProfit, buyingPrice, sellingPrice, expense) {
-    const outcome = netProfit > 0 ? 'Profit' : netProfit < 0 ? 'Loss' : 'Break-even';
-    sellerResultBox.classList.remove('hidden', 'profit-positive', 'profit-negative', 'profit-even');
-    sellerResultBox.classList.add(netProfit > 0 ? 'profit-positive' : netProfit < 0 ? 'profit-negative' : 'profit-even');
-    sellerResultLabel.textContent = outcome;
-    sellerNetProfitOutput.textContent = `${netProfit > 0 ? '+' : ''}${formatMoney(netProfit)}`;
-    sellerResultFormula.textContent =
         `${formatMoney(sellingPrice)} − (${formatMoney(buyingPrice)} + ${formatMoney(expense)})`;
 }
 
@@ -939,56 +1014,69 @@ itemForm.addEventListener('submit', async (event) => {
     }
 });
 
+addSellerItemRowButton.addEventListener('click', () => {
+    const row = addSellerRegistrationRow();
+    row.querySelector('[data-field="itemName"]').focus();
+});
+
+sellerRegistrationRows.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-remove-seller-registration-row]');
+    if (!button) return;
+    const row = button.closest('.seller-registration-row');
+    const rows = sellerRegistrationRows.querySelectorAll('.seller-registration-row');
+    if (rows.length === 1) {
+        row.querySelectorAll('input').forEach((input) => {
+            input.value = input.dataset.field === 'quantity' ? '1'
+                : input.dataset.field === 'purchaseDate' ? localDateString() : '';
+        });
+    } else {
+        row.remove();
+    }
+});
+
 sellerItemForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const itemName = sellerItemNameInput.value.trim();
-    const buyingPriceValue = sellerBuyingPriceInput.value.trim();
-    const buyingPrice = Number(buyingPriceValue);
-    const sellingPriceValue = sellerSellingPriceInput.value.trim();
-    const sellingPrice = Number(sellingPriceValue);
-    const purchaseDate = sellerPurchaseDateInput.value;
-
-    if (!itemName) {
-        setNotice('Enter an item name.', true);
-        sellerItemNameInput.focus();
-        return;
+    const rows = Array.from(sellerRegistrationRows.querySelectorAll('.seller-registration-row'));
+    const sellerItems = [];
+    for (const [index, row] of rows.entries()) {
+        const getInput = (field) => row.querySelector(`[data-field="${field}"]`);
+        const itemName = getInput('itemName').value.trim();
+        const buyingPrice = Number(getInput('buyingPrice').value);
+        const sellingPrice = Number(getInput('sellingPrice').value);
+        const quantity = Number(getInput('quantity').value);
+        const purchaseDate = getInput('purchaseDate').value;
+        const parsedPurchaseDate = new Date(`${purchaseDate}T00:00:00.000Z`);
+        if (!itemName || itemName.length > 120 || !getInput('buyingPrice').value.trim() ||
+            !Number.isFinite(buyingPrice) || buyingPrice < 0 ||
+            !getInput('sellingPrice').value.trim() || !Number.isFinite(sellingPrice) || sellingPrice < 0 ||
+            !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000 ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) ||
+            Number.isNaN(parsedPurchaseDate.getTime()) ||
+            parsedPurchaseDate.toISOString().slice(0, 10) !== purchaseDate) {
+            setNotice(`Enter a name, valid prices, date, and whole quantity for seller item ${index + 1}.`, true);
+            row.querySelector('input:invalid')?.focus();
+            return;
+        }
+        sellerItems.push({ itemName, buyingPrice, sellingPrice, quantity, purchaseDate });
     }
-    if (!buyingPriceValue || !Number.isFinite(buyingPrice) || buyingPrice < 0) {
-        setNotice('Enter a valid non-negative price taken from the owner.', true);
-        sellerBuyingPriceInput.focus();
-        return;
-    }
-    if (!sellingPriceValue || !Number.isFinite(sellingPrice) || sellingPrice < 0) {
-        setNotice('Enter a valid non-negative expected selling price.', true);
-        sellerSellingPriceInput.focus();
-        return;
-    }
-
-    const parsedPurchaseDate = new Date(`${purchaseDate}T00:00:00.000Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) ||
-        Number.isNaN(parsedPurchaseDate.getTime()) ||
-        parsedPurchaseDate.toISOString().slice(0, 10) !== purchaseDate) {
-        setNotice('Choose a valid date taken.', true);
-        sellerPurchaseDateInput.focus();
+    if (sellerItems.length > 100) {
+        setNotice('Register no more than 100 seller items at a time.', true);
         return;
     }
 
     try {
-        const savedItem = await requestJson('/api/items', {
+        const result = await requestJson('/api/items/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                role: 'seller',
-                itemName,
-                buyingPrice,
-                sellingPrice,
-                purchaseDate
-            })
+            body: JSON.stringify({ role: 'seller', items: sellerItems })
         });
         sellerItemForm.reset();
-        sellerPurchaseDateInput.value = localDateString();
-        await loadItems(savedItem._id, 'seller');
-        setNotice('Seller item registered successfully.');
+        sellerRegistrationRows.replaceChildren();
+        sellerRegistrationRowCount = 0;
+        addSellerRegistrationRow();
+        const lastItem = result.items && result.items[result.items.length - 1];
+        await loadItems(lastItem && lastItem._id, 'seller');
+        setNotice(`${result.items.length} seller item${result.items.length === 1 ? '' : 's'} registered successfully.`);
     } catch (error) {
         setNotice(error.message, true);
     }
@@ -1067,41 +1155,72 @@ calculationForm.addEventListener('submit', (event) => {
     setNotice('');
 });
 
-sellerCalculationItemSelect.addEventListener('change', () => updateSellerSelectedItemPrice(true));
-
 sellerCalculationForm.addEventListener('input', (event) => {
-    if (event.target !== sellerCalculationItemSelect) {
-        invalidateCalculation();
-    }
+    invalidateSellerBatchCalculation();
 });
 
 sellerCalculationForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const item = items.find((entry) => entry._id === sellerCalculationItemSelect.value);
-    if (!item) {
-        setNotice('Choose one of your registered seller items before calculating.', true);
-        sellerCalculationItemSelect.focus();
+    const rows = Array.from(sellerCalculationItemsContainer.querySelectorAll('.seller-calculation-row'));
+    if (!rows.length) {
+        setNotice('Register seller items before calculating.', true);
         return;
     }
 
-    const sellingPrice = Number(sellerCalculationSellingPriceInput.value);
-    const expense = Number(sellerCalculationExpenseInput.value);
-    if (!Number.isFinite(sellingPrice) || sellingPrice < 0 ||
-        !Number.isFinite(expense) || expense < 0) {
-        setNotice('Enter valid non-negative selling prices and expenses.', true);
+    const entries = [];
+    for (const [index, row] of rows.entries()) {
+        const item = items.find((registeredItem) => registeredItem._id === row.dataset.itemId);
+        const sellingInput = row.querySelector('[data-field="sellingPrice"]');
+        const quantityInput = row.querySelector('[data-field="quantity"]');
+        const expenseInput = row.querySelector('[data-field="expense"]');
+        const sellingPrice = Number(sellingInput.value);
+        const quantity = Number(quantityInput.value);
+        const expense = Number(expenseInput.value);
+        if (!item || !sellingInput.value.trim() || !Number.isFinite(sellingPrice) || sellingPrice < 0 ||
+            !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000 ||
+            !Number.isFinite(expense) || expense < 0) {
+            setNotice(`Enter a valid selling price, quantity, and expense for seller item ${index + 1}.`, true);
+            const invalidInput = !sellingInput.value.trim() || !Number.isFinite(sellingPrice) || sellingPrice < 0
+                ? sellingInput
+                : !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000
+                    ? quantityInput
+                    : expenseInput;
+            invalidInput.focus();
+            return;
+        }
+        entries.push({ itemId: item._id, sellingPrice, quantity, expense });
+    }
+
+    const totals = entries.reduce((result, entry) => {
+        const item = items.find((registeredItem) => registeredItem._id === entry.itemId);
+        return {
+            buyingCost: result.buyingCost + Number(item.buyingPrice) * entry.quantity,
+            sellingRevenue: result.sellingRevenue + entry.sellingPrice * entry.quantity,
+            expenses: result.expenses + entry.expense
+        };
+    }, { buyingCost: 0, sellingRevenue: 0, expenses: 0 });
+    const netProfit = totals.sellingRevenue - totals.buyingCost - totals.expenses;
+    if (![totals.buyingCost, totals.sellingRevenue, totals.expenses, netProfit].every(Number.isFinite)) {
+        setNotice('The supplied amounts are too large to calculate.', true);
         return;
     }
 
-    const netProfit = sellingPrice - (item.buyingPrice + expense);
-    currentCalculation = {
-        role: 'seller',
-        itemId: item._id,
-        sellingPrice,
-        expense
-    };
-    showSellerCalculation(netProfit, item.buyingPrice, sellingPrice, expense);
+    currentSellerBatchCalculation = { items: entries };
+    const status = netProfit > 0 ? 'Profit' : netProfit < 0 ? 'Loss' : 'Break-even';
+    sellerProfitBadge.textContent = status;
+    sellerProfitBadge.className = `profit-status-badge ${netProfit > 0 ? 'profit' : netProfit < 0 ? 'loss' : 'break-even'}`;
+    sellerResultLabel.textContent = `Overall ${status.toLowerCase()} across ${entries.length} registered item${entries.length === 1 ? '' : 's'}`;
+    sellerNetProfitOutput.textContent = formatMoney(Math.abs(netProfit));
+    sellerTotalBuyingCost.textContent = formatMoney(totals.buyingCost);
+    sellerTotalSellingRevenue.textContent = formatMoney(totals.sellingRevenue);
+    sellerTotalExpenses.textContent = formatMoney(totals.expenses);
+    sellerResultBox.classList.remove('hidden');
     saveSellerCalculationButton.disabled = false;
     setNotice('');
+});
+
+sellerRegistrationPromptButton.addEventListener('click', () => {
+    document.getElementById('sellerRegistrationHeading').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
 async function saveCalculationResult(role, button, successMessage) {
@@ -1133,12 +1252,35 @@ async function saveCalculationResult(role, button, successMessage) {
 
 saveCalculationButton.addEventListener('click', () =>
     saveCalculationResult('owner', saveCalculationButton, 'Calculation saved to history.'));
-saveSellerCalculationButton.addEventListener('click', () =>
-    saveCalculationResult('seller', saveSellerCalculationButton, 'Sale saved to seller history.'));
+saveSellerCalculationButton.addEventListener('click', async () => {
+    if (!currentSellerBatchCalculation) return;
+    saveSellerCalculationButton.disabled = true;
+    try {
+        await requestJson('/api/calculations/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: 'seller', items: currentSellerBatchCalculation.items })
+        });
+        currentSellerBatchCalculation = null;
+    } catch (error) {
+        saveSellerCalculationButton.disabled = false;
+        setNotice(error.message, true);
+        return;
+    }
+
+    try {
+        await loadCalculations('seller');
+        setNotice('Combined seller calculation saved to history.');
+    } catch (error) {
+        setNotice(`Calculation saved, but history could not be refreshed: ${error.message}`, true);
+    }
+});
 
 async function restoreSession() {
     purchaseDateInput.value = localDateString();
-    sellerPurchaseDateInput.value = localDateString();
+    if (!sellerRegistrationRows.querySelector('.seller-registration-row')) {
+        addSellerRegistrationRow();
+    }
     if (!authToken) {
         showAuth();
         return;

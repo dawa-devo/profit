@@ -555,6 +555,70 @@ input[readonly] {
     align-items: start;
 }
 
+.seller-registration-rows,
+.seller-calculation-items {
+    display: grid;
+    gap: 12px;
+}
+
+.seller-registration-row,
+.seller-calculation-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #e1e6ef;
+    border-radius: 10px;
+    background: #fbfcfe;
+}
+
+.seller-registration-row .form-group,
+.seller-calculation-row .form-group {
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.seller-registration-row input,
+.seller-calculation-row input {
+    width: 100%;
+    min-width: 0;
+}
+
+.seller-registration-row .seller-remove-row {
+    grid-column: 1 / -1;
+    min-height: 42px;
+}
+
+.seller-registration-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.seller-calculation-identity {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    grid-column: 1 / -1;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+
+.seller-calculation-identity span {
+    color: #66738a;
+    font-size: 0.86rem;
+}
+
+.seller-calculation-row .form-group label {
+    min-height: 2.4em;
+}
+
+.seller-batch-totals {
+    margin: 18px 0;
+}
+
 .auth-card h2 {
     font-size: 1.55rem;
 }
@@ -876,6 +940,24 @@ td {
     .batch-item-row .form-group:first-child,
     .batch-remove {
         grid-column: 1 / -1;
+    }
+
+    .seller-registration-row,
+    .seller-calculation-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .seller-registration-row .seller-remove-row,
+    .seller-calculation-identity {
+        grid-column: auto;
+    }
+
+    .seller-registration-actions {
+        flex-direction: column;
+    }
+
+    .seller-registration-actions .button {
+        width: 100%;
     }
 
     .batch-remove {
