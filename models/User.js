@@ -21,8 +21,18 @@ const userSchema = new mongoose.Schema({
     },
     startingCapital: { type: Number, min: 0, default: 0 },
     passwordHash: { type: String, required: true, select: false },
+    passkeys: [{
+        credentialID: { type: String, required: true },
+        publicKey: { type: Buffer, required: true },
+        counter: { type: Number, required: true, default: 0 },
+        transports: [{ type: String }],
+        deviceName: { type: String, trim: true, maxlength: 100 },
+        createdAt: { type: Date, default: Date.now }
+    }],
     resetPasswordTokenHash: { type: String, select: false },
     resetPasswordExpiresAt: { type: Date, select: false }
 }, { timestamps: true });
+
+userSchema.index({ 'passkeys.credentialID': 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('User', userSchema);

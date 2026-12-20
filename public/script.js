@@ -8,6 +8,8 @@ const authHeading = document.getElementById('authHeading');
 const authDescription = document.getElementById('authDescription');
 const authMessage = document.getElementById('authMessage');
 const authSubmit = document.getElementById('authSubmit');
+const fingerprintLoginButton = document.getElementById('fingerprintLoginButton');
+const fingerprintLoginMessage = document.getElementById('fingerprintLoginMessage');
 const authTabs = document.querySelector('.auth-tabs');
 const forgotPasswordButton = document.getElementById('forgotPasswordButton');
 const forgotPasswordPanel = document.getElementById('forgotPasswordPanel');
@@ -40,6 +42,8 @@ const batchCard = document.getElementById('batchCard');
 const historyCard = document.getElementById('historyCard');
 const currentUsername = document.getElementById('currentUsername');
 const logoutButton = document.getElementById('logoutButton');
+const enableFingerprintButton = document.getElementById('enableFingerprintButton');
+const fingerprintWorkspaceMessage = document.getElementById('fingerprintWorkspaceMessage');
 const calculateItemEntryButton = document.getElementById('calculateItemEntry');
 const batchForm = document.getElementById('batchForm');
 const batchItemsContainer = document.getElementById('batchItems');
@@ -108,6 +112,7 @@ const notice = document.getElementById('notice');
 const authTokenKey = 'profitCalculatorAuthToken';
 let authToken = localStorage.getItem(authTokenKey);
 let authMode = 'login';
+const webAuthnSupported = Boolean(window.PublicKeyCredential && navigator.credentials);
 const pendingResetToken = new URLSearchParams(location.search).get('resetToken');
 let currentRole = null;
 let items = [];
@@ -146,6 +151,73 @@ function setAuthMessage(message, isError = true) {
     authMessage.classList.toggle('hidden', !message);
 }
 
+function setWebAuthnMessage(element, message) {
+    element.textContent = message;
+    element.classList.toggle('hidden', !message);
+}
+
+function base64UrlToBytes(value) {
+    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function bytesToBase64Url(value) {
+    const bytes = new Uint8Array(value);
+    let binary = '';
+    for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function prepareCredentialOptions(options) {
+    const publicKey = { ...options, challenge: base64UrlToBytes(options.challenge) };
+    if (publicKey.user) {
+        publicKey.user = { ...publicKey.user, id: base64UrlToBytes(publicKey.user.id) };
+    }
+    for (const credential of publicKey.allowCredentials || publicKey.excludeCredentials || []) {
+        credential.id = base64UrlToBytes(credential.id);
+    }
+    return publicKey;
+}
+
+function serializeCredential(credential) {
+    const response = {
+        clientDataJSON: bytesToBase64Url(credential.response.clientDataJSON)
+    };
+    if (credential.response.attestationObject) {
+        response.attestationObject = bytesToBase64Url(credential.response.attestationObject);
+        response.transports = credential.response.getTransports
+            ? credential.response.getTransports()
+            : [];
+    } else {
+        response.authenticatorData = bytesToBase64Url(credential.response.authenticatorData);
+        response.signature = bytesToBase64Url(credential.response.signature);
+        response.userHandle = credential.response.userHandle
+            ? bytesToBase64Url(credential.response.userHandle)
+            : null;
+    }
+    return {
+        id: credential.id,
+        rawId: bytesToBase64Url(credential.rawId),
+        type: credential.type,
+        response
+    };
+}
+
+function applyAuthenticationResult(result) {
+    if (!result.token || !result.user || !result.user.username) {
+        throw new Error('The server returned an invalid authentication response.');
+    }
+    authToken = result.token;
+    localStorage.setItem(authTokenKey, authToken);
+    authForm.reset();
+    setAuthMode('login');
+    showDashboard(result.user, true);
+    setNotice(`Welcome, ${result.user.username}. Choose your workspace to continue.`);
+}
+
 function setAuthMode(mode) {
     authMode = mode;
     const isRegistering = mode === 'register';
@@ -169,6 +241,9 @@ function setAuthMode(mode) {
     registerModeButton.classList.toggle('active', isRegistering);
     loginModeButton.setAttribute('aria-selected', String(!isRegistering));
     registerModeButton.setAttribute('aria-selected', String(isRegistering));
+    fingerprintLoginButton.classList.toggle('hidden', !webAuthnSupported || isRegistering);
+    setWebAuthnMessage(fingerprintLoginMessage,
+        webAuthnSupported ? '' : 'Fingerprint sign-in is not available in this browser. You can still log in with your password.');
     setAuthMessage('');
 }
 
@@ -178,6 +253,8 @@ function showForgotPassword() {
     forgotPasswordButton.classList.add('hidden');
     forgotPasswordPanel.classList.remove('hidden');
     resetPasswordPanel.classList.add('hidden');
+    fingerprintLoginButton.classList.add('hidden');
+    setWebAuthnMessage(fingerprintLoginMessage, '');
     authHeading.textContent = 'Forgot Password?';
     authDescription.textContent = 'Recover access to your account.';
     setAuthMessage('');
@@ -189,6 +266,8 @@ function showResetPassword() {
     forgotPasswordButton.classList.add('hidden');
     forgotPasswordPanel.classList.add('hidden');
     resetPasswordPanel.classList.remove('hidden');
+    fingerprintLoginButton.classList.add('hidden');
+    setWebAuthnMessage(fingerprintLoginMessage, '');
     authHeading.textContent = 'Reset Password';
     authDescription.textContent = 'Set a new password for your account.';
     setAuthMessage('');
@@ -218,6 +297,9 @@ function showDashboard(user, forceRoleSelector = false) {
     authView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
     sessionControls.classList.remove('hidden');
+    enableFingerprintButton.classList.toggle('hidden', !webAuthnSupported);
+    setWebAuthnMessage(fingerprintWorkspaceMessage,
+        webAuthnSupported ? '' : 'Fingerprint login is not available in this browser.');
     currentUsername.textContent = user.username;
     const hash = forceRoleSelector ? '#choose-role' : location.hash;
     const route = routeForHash(hash);
@@ -779,6 +861,115 @@ registerModeButton.addEventListener('click', () => setAuthMode('register'));
 forgotPasswordButton.addEventListener('click', showForgotPassword);
 backToLoginFromForgotButton.addEventListener('click', () => setAuthMode('login'));
 
+const eyeIcon = '<svg class="eye-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"></path>' +
+    '<circle cx="12" cy="12" r="3"></circle></svg>';
+const eyeOffIcon = '<svg class="eye-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"></path>' +
+    '<path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10.5 10.5 0 0 0 3-.4"></path>' +
+    '</svg>';
+
+document.querySelectorAll('.password-toggle').forEach((toggle) => {
+    const input = toggle.previousElementSibling;
+    toggle.addEventListener('click', () => {
+        const isVisible = input.type === 'text';
+        input.type = isVisible ? 'password' : 'text';
+        toggle.setAttribute('aria-label', isVisible ? 'Show password' : 'Hide password');
+        toggle.setAttribute('aria-pressed', String(!isVisible));
+        toggle.innerHTML = isVisible ? eyeIcon : eyeOffIcon;
+    });
+});
+
+for (const form of [authForm, resetPasswordForm]) {
+    form.addEventListener('reset', () => {
+        form.querySelectorAll('.password-toggle').forEach((toggle) => {
+            const input = toggle.previousElementSibling;
+            input.type = 'password';
+            toggle.setAttribute('aria-label', 'Show password');
+            toggle.setAttribute('aria-pressed', 'false');
+            toggle.innerHTML = eyeIcon;
+        });
+    });
+}
+
+fingerprintLoginButton.addEventListener('click', async () => {
+    if (!webAuthnSupported) {
+        setWebAuthnMessage(fingerprintLoginMessage,
+            'Fingerprint sign-in is not available in this browser. You can still log in with your password.');
+        return;
+    }
+
+    fingerprintLoginButton.disabled = true;
+    setWebAuthnMessage(fingerprintLoginMessage, '');
+    try {
+        const username = authUsernameInput.value.trim();
+        const options = await requestJson('/api/auth/webauthn/login-options', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(username ? { username } : {})
+        });
+        const credential = await navigator.credentials.get({
+            publicKey: prepareCredentialOptions(options)
+        });
+        if (!credential) {
+            throw new Error('Fingerprint sign-in was cancelled. You can try again or use your password.');
+        }
+        const result = await requestJson('/api/auth/webauthn/login-verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: serializeCredential(credential) })
+        });
+        applyAuthenticationResult(result);
+    } catch (error) {
+        const message = error.name === 'NotAllowedError'
+            ? 'Fingerprint sign-in was cancelled or timed out. You can try again or use your password.'
+            : error.message || 'Fingerprint sign-in could not be completed. You can use your password instead.';
+        setWebAuthnMessage(fingerprintLoginMessage, message);
+    } finally {
+        fingerprintLoginButton.disabled = false;
+    }
+});
+
+enableFingerprintButton.addEventListener('click', async () => {
+    if (!webAuthnSupported) {
+        setWebAuthnMessage(fingerprintWorkspaceMessage,
+            'Fingerprint login is not available in this browser.');
+        return;
+    }
+
+    enableFingerprintButton.disabled = true;
+    setWebAuthnMessage(fingerprintWorkspaceMessage, '');
+    try {
+        const options = await requestJson('/api/auth/webauthn/register-options', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        const credential = await navigator.credentials.create({
+            publicKey: prepareCredentialOptions(options)
+        });
+        if (!credential) {
+            throw new Error('Fingerprint registration was cancelled. You can try again later.');
+        }
+        const result = await requestJson('/api/auth/webauthn/register-verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                credential: serializeCredential(credential),
+                deviceName: 'This device'
+            })
+        });
+        setWebAuthnMessage(fingerprintWorkspaceMessage, result.message);
+    } catch (error) {
+        const message = error.name === 'NotAllowedError'
+            ? 'Fingerprint registration was cancelled or timed out. You can try again later.'
+            : error.message || 'Unable to enable fingerprint login. You can try again later.';
+        setWebAuthnMessage(fingerprintWorkspaceMessage, message);
+    } finally {
+        enableFingerprintButton.disabled = false;
+    }
+});
+
 forgotPasswordForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     forgotPasswordSubmit.disabled = true;
@@ -846,16 +1037,7 @@ authForm.addEventListener('submit', async (event) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody)
         });
-        if (!result.token || !result.user || !result.user.username) {
-            throw new Error('The server returned an invalid authentication response.');
-        }
-
-        authToken = result.token;
-        localStorage.setItem(authTokenKey, authToken);
-        authForm.reset();
-        setAuthMode('login');
-        showDashboard(result.user, true);
-        setNotice(`Welcome, ${result.user.username}. Choose your workspace to continue.`);
+        applyAuthenticationResult(result);
     } catch (error) {
         setAuthMessage(error.message);
     } finally {

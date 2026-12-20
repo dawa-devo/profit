@@ -14,6 +14,7 @@ const User = require('../models/User');
 const Item = require('../models/Item');
 const Calculation = require('../models/Calculation');
 const CalculationSummary = require('../models/CalculationSummary');
+const WebAuthnChallenge = require('../models/WebAuthnChallenge');
 
 const userId = '507f1f77bcf86cd799439011';
 const itemId = '507f1f77bcf86cd799439012';
@@ -21,6 +22,7 @@ const secondItemId = '507f1f77bcf86cd799439013';
 let server;
 let baseUrl;
 let savedUser;
+const savedWebAuthnChallenges = [];
 let savedCreatedItem;
 let savedInsertedItems = [];
 let savedCreatedCalculation;
@@ -33,6 +35,10 @@ let savedStartingCapital = 0;
 
 before(async () => {
     mongoose.connect = async () => mongoose;
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
     User.exists = async (filter) => filter.username === 'existing' ||
         filter.email === 'taken@example.com' ? { _id: userId } : null;
     User.create = async (user) => {
@@ -40,6 +46,17 @@ before(async () => {
         return savedUser;
     };
     User.updateOne = async (filter, update) => {
+        if (update.$push && update.$push.passkeys) {
+            if (!savedUser || String(filter._id) !== userId ||
+                savedUser.passkeys.some((entry) => entry.credentialID === update.$push.passkeys.credentialID)) {
+                return { matchedCount: 0 };
+            }
+            savedUser.passkeys.push(update.$push.passkeys);
+            return { matchedCount: 1 };
+        }
+        if (update.$set && update.$set['passkeys.$.counter'] !== undefined) {
+            return { matchedCount: savedUser && String(filter._id) === userId ? 1 : 0 };
+        }
         if (filter.email) {
             if (!savedUser || filter.email !== savedUser.email) {
                 return { matchedCount: 0 };
@@ -65,8 +82,18 @@ before(async () => {
     };
     User.findOne = (filter) => ({
         select: async (fields) => {
-            assert.equal(filter.username, 'existing');
-            assert.equal(fields, '+passwordHash');
+            if (filter.username) {
+                assert.equal(filter.username, 'existing');
+                if (fields === '+passwordHash') {
+                    return savedUser;
+                }
+            }
+            if (filter['passkeys.credentialID']) {
+                return savedUser.passkeys.some((entry) =>
+                    entry.credentialID === filter['passkeys.credentialID'])
+                    ? savedUser
+                    : null;
+            }
             return savedUser;
         }
     });
@@ -76,6 +103,7 @@ before(async () => {
                 _id: userId,
                 username: savedUser.username,
                 email: savedUser.email,
+                passkeys: savedUser.passkeys || [],
                 ...(fields.includes('startingCapital') ? { startingCapital: savedStartingCapital } : {})
             }
             : null
@@ -148,6 +176,18 @@ before(async () => {
         const savedSummary = { ...summary, calculatedAt: new Date() };
         savedCalculationSummaries.push(savedSummary);
         return savedSummary;
+    };
+    WebAuthnChallenge.create = async (challenge) => {
+        savedWebAuthnChallenges.push(challenge);
+        return challenge;
+    };
+    WebAuthnChallenge.findOneAndDelete = async (filter) => {
+        const index = savedWebAuthnChallenges.findIndex((challenge) =>
+            challenge.challengeHash === filter.challengeHash &&
+            challenge.purpose === filter.purpose &&
+            (!filter.userId || String(challenge.userId) === String(filter.userId)) &&
+            challenge.expiresAt > filter.expiresAt.$gt);
+        return index >= 0 ? savedWebAuthnChallenges.splice(index, 1)[0] : null;
     };
 
     server = app.listen(0, '127.0.0.1');
@@ -350,6 +390,80 @@ test('login checks the password and returns basic user info only', async () => {
     assert.equal(currentUserResponse.status, 200);
     assert.equal(currentUserBody.user.username, 'newuser');
     assert.equal(Object.hasOwn(currentUserBody.user, 'passwordHash'), false);
+});
+
+test('passkey options require authentication for registration and persist expiring challenges', async () => {
+    savedUser = {
+        _id: userId,
+        username: 'newuser',
+        email: 'newuser@example.com',
+        passwordHash: await bcrypt.hash('password123', 4),
+        passkeys: []
+    };
+    const unauthorizedResponse = await fetch(`${baseUrl}/api/auth/webauthn/register-options`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+    });
+    assert.equal(unauthorizedResponse.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'existing', password: 'password123' })
+    });
+    const { token } = await loginResponse.json();
+    const registrationOptionsResponse = await fetch(`${baseUrl}/api/auth/webauthn/register-options`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({})
+    });
+    const registrationOptions = await registrationOptionsResponse.json();
+    assert.equal(registrationOptionsResponse.status, 200);
+    assert.equal(typeof registrationOptions.challenge, 'string');
+    assert.equal(registrationOptions.authenticatorSelection.residentKey, 'required');
+    assert.equal(registrationOptions.authenticatorSelection.authenticatorAttachment, 'platform');
+    assert.equal(savedWebAuthnChallenges.at(-1).purpose, 'registration');
+    assert.equal(String(savedWebAuthnChallenges.at(-1).userId), userId);
+    assert.notEqual(savedWebAuthnChallenges.at(-1).challengeHash, registrationOptions.challenge);
+    assert.equal(Object.hasOwn(savedWebAuthnChallenges.at(-1), 'challenge'), false);
+    assert.ok(savedWebAuthnChallenges.at(-1).expiresAt.getTime() > Date.now());
+
+    const loginOptionsResponse = await fetch(`${baseUrl}/api/auth/webauthn/login-options`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+    });
+    const loginOptions = await loginOptionsResponse.json();
+    assert.equal(loginOptionsResponse.status, 200);
+    assert.equal(typeof loginOptions.challenge, 'string');
+    assert.equal(savedWebAuthnChallenges.at(-1).purpose, 'authentication');
+    assert.equal(savedWebAuthnChallenges.at(-1).userId, undefined);
+
+    const invalidCredential = {
+        id: 'not-a-real-credential',
+        rawId: 'not-a-real-credential',
+        response: {
+            clientDataJSON: Buffer.from(JSON.stringify({
+                challenge: loginOptions.challenge
+            })).toString('base64url')
+        }
+    };
+    const invalidResponse = await fetch(`${baseUrl}/api/auth/webauthn/login-verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: invalidCredential })
+    });
+    const replayResponse = await fetch(`${baseUrl}/api/auth/webauthn/login-verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: invalidCredential })
+    });
+    assert.equal(invalidResponse.status, 401);
+    assert.equal(replayResponse.status, 401);
 });
 
 test('serves the login view before the protected dashboard', async () => {

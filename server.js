@@ -7,15 +7,23 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
+const {
+    generateAuthenticationOptions,
+    generateRegistrationOptions,
+    verifyAuthenticationResponse,
+    verifyRegistrationResponse
+} = require('@simplewebauthn/server');
 const Item = require('./models/Item');
 const Calculation = require('./models/Calculation');
 const CalculationSummary = require('./models/CalculationSummary');
 const User = require('./models/User');
+const WebAuthnChallenge = require('./models/WebAuthnChallenge');
 const authenticate = require('./middleware/auth');
 
 const app = express();
 const passwordMinimumLength = 8;
 const resetTokenLifetimeMs = 20 * 60 * 1000;
+const webAuthnChallengeLifetimeMs = 5 * 60 * 1000;
 
 app.use(cors());
 app.use(express.json());
@@ -74,6 +82,56 @@ function publicUser(user) {
 
 function createToken(user) {
     return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+}
+
+function getWebAuthnConfiguration() {
+    const defaultUrl = process.env.NODE_ENV === 'production'
+        ? 'https://inventor-eight.vercel.app'
+        : 'http://localhost:3000';
+    const configuredUrl = process.env.APP_URL || process.env.FRONTEND_URL || defaultUrl;
+    const url = new URL(configuredUrl);
+    if (url.username || url.password ||
+        (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+        (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) ||
+        (process.env.NODE_ENV === 'production' && url.protocol !== 'https:')) {
+        throw new Error('APP_URL or FRONTEND_URL must be a valid HTTPS origin (HTTP is allowed for localhost in development).');
+    }
+    return { rpID: url.hostname, origin: url.origin };
+}
+
+function challengeHash(challenge) {
+    return crypto.createHash('sha256').update(challenge).digest('hex');
+}
+
+async function saveWebAuthnChallenge(challenge, purpose, userId) {
+    await WebAuthnChallenge.create({
+        challengeHash: challengeHash(challenge),
+        purpose,
+        ...(userId ? { userId } : {}),
+        expiresAt: new Date(Date.now() + webAuthnChallengeLifetimeMs)
+    });
+}
+
+async function consumeWebAuthnChallenge(credential, purpose, userId) {
+    const clientDataJSON = credential && credential.response &&
+        typeof credential.response.clientDataJSON === 'string'
+        ? credential.response.clientDataJSON
+        : '';
+    let challenge;
+    try {
+        challenge = JSON.parse(Buffer.from(clientDataJSON, 'base64url').toString('utf8')).challenge;
+    } catch (error) {
+        return null;
+    }
+    if (typeof challenge !== 'string' || !challenge) {
+        return null;
+    }
+    return WebAuthnChallenge.findOneAndDelete({
+        challengeHash: challengeHash(challenge),
+        purpose,
+        ...(userId ? { userId } : {}),
+        expiresAt: { $gt: new Date() }
+    });
 }
 
 function duplicateAccountResponse(error, res) {
@@ -174,6 +232,195 @@ app.post('/api/auth/login', async (req, res) => {
     } catch (error) {
         console.error('Unable to log in user:', error);
         return res.status(500).json({ message: 'Unable to log in right now.' });
+    }
+});
+
+app.post('/api/auth/webauthn/register-options', authenticate, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId).select('_id username passkeys');
+        if (!user) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
+        const { rpID } = getWebAuthnConfiguration();
+        const options = await generateRegistrationOptions({
+            rpName: 'Profit Calculator',
+            rpID,
+            userID: Buffer.from(user._id.toString()),
+            userName: user.username,
+            userDisplayName: user.username,
+            attestationType: 'none',
+            authenticatorSelection: {
+                residentKey: 'required',
+                userVerification: 'required'
+            },
+            preferredAuthenticatorType: 'localDevice',
+            excludeCredentials: (user.passkeys || []).map((passkey) => ({
+                id: passkey.credentialID,
+                transports: passkey.transports
+            }))
+        });
+        await saveWebAuthnChallenge(options.challenge, 'registration', user._id);
+        return res.json(options);
+    } catch (error) {
+        console.error('Unable to prepare passkey registration:', error);
+        return res.status(500).json({ message: 'Unable to set up fingerprint login right now.' });
+    }
+});
+
+app.post('/api/auth/webauthn/register-verify', authenticate, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const credential = body.credential;
+    if (!credential || typeof credential !== 'object' || !credential.response ||
+        typeof credential.id !== 'string' || credential.id !== credential.rawId) {
+        return res.status(400).json({ message: 'The passkey registration response is invalid.' });
+    }
+
+    try {
+        const challengeRecord = await consumeWebAuthnChallenge(credential, 'registration', req.userId);
+        if (!challengeRecord) {
+            return res.status(400).json({ message: 'The passkey registration expired. Please try again.' });
+        }
+        const { rpID, origin } = getWebAuthnConfiguration();
+        let verification;
+        try {
+            verification = await verifyRegistrationResponse({
+                response: credential,
+                expectedChallenge: (challenge) => challengeHash(challenge) === challengeRecord.challengeHash,
+                expectedOrigin: origin,
+                expectedRPID: rpID,
+                requireUserVerification: true
+            });
+        } catch (error) {
+            return res.status(400).json({ message: 'The device could not verify this passkey registration.' });
+        }
+        if (!verification.verified || !verification.registrationInfo) {
+            return res.status(400).json({ message: 'The device could not verify this passkey registration.' });
+        }
+
+        const { id: credentialID, publicKey: credentialPublicKey, counter, transports: verifiedTransports } =
+            verification.registrationInfo.credential;
+        const allowedTransports = new Set(['usb', 'nfc', 'ble', 'internal', 'hybrid', 'smart-card']);
+        const transports = Array.isArray(credential.response.transports)
+            ? credential.response.transports.filter((transport) =>
+                typeof transport === 'string' && allowedTransports.has(transport))
+            : verifiedTransports || [];
+        const deviceName = typeof body.deviceName === 'string'
+            ? body.deviceName.trim().slice(0, 100)
+            : 'This device';
+        const update = await User.updateOne(
+            { _id: req.userId, 'passkeys.credentialID': { $ne: credentialID } },
+            {
+                $push: {
+                    passkeys: {
+                        credentialID,
+                        publicKey: Buffer.from(credentialPublicKey),
+                        counter,
+                        transports,
+                        deviceName: deviceName || 'This device'
+                    }
+                }
+            }
+        );
+        if (!update.matchedCount) {
+            return res.status(409).json({ message: 'This passkey is already registered or the account no longer exists.' });
+        }
+        return res.json({ message: 'Fingerprint login is enabled for this device.' });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ message: 'This passkey is already registered to an account.' });
+        }
+        console.error('Unable to register passkey:', error);
+        return res.status(500).json({ message: 'Unable to register fingerprint login right now.' });
+    }
+});
+
+app.post('/api/auth/webauthn/login-options', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    try {
+        const user = username
+            ? await User.findOne({ username }).select('_id passkeys')
+            : null;
+        if (username && (!user || !user.passkeys || user.passkeys.length === 0)) {
+            return res.status(404).json({
+                message: 'No fingerprint login is set up for that username. Use your password instead.'
+            });
+        }
+        const { rpID } = getWebAuthnConfiguration();
+        const options = await generateAuthenticationOptions({
+            rpID,
+            userVerification: 'required',
+            ...(user ? {
+                allowCredentials: (user.passkeys || []).map((passkey) => ({
+                    id: passkey.credentialID,
+                    transports: passkey.transports
+                }))
+            } : {})
+        });
+        await saveWebAuthnChallenge(options.challenge, 'authentication', user && user._id);
+        return res.json(options);
+    } catch (error) {
+        console.error('Unable to prepare passkey login:', error);
+        return res.status(500).json({ message: 'Unable to start fingerprint login right now.' });
+    }
+});
+
+app.post('/api/auth/webauthn/login-verify', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const credential = body.credential;
+    if (!credential || typeof credential !== 'object' || !credential.response ||
+        typeof credential.id !== 'string' || credential.id !== credential.rawId) {
+        return res.status(400).json({ message: 'The fingerprint login response is invalid.' });
+    }
+
+    try {
+        const challengeRecord = await consumeWebAuthnChallenge(credential, 'authentication');
+        if (!challengeRecord) {
+            return res.status(401).json({ message: 'The fingerprint login request expired. Please try again.' });
+        }
+        const user = challengeRecord.userId
+            ? await User.findById(challengeRecord.userId).select('_id username email passkeys')
+            : await User.findOne({ 'passkeys.credentialID': credential.id })
+                .select('_id username email passkeys');
+        const passkey = user && (user.passkeys || []).find((entry) => entry.credentialID === credential.id);
+        if (!user || !passkey) {
+            return res.status(401).json({ message: 'This fingerprint is not registered to an account.' });
+        }
+
+        const { rpID, origin } = getWebAuthnConfiguration();
+        let verification;
+        try {
+            verification = await verifyAuthenticationResponse({
+                response: credential,
+                expectedChallenge: (challenge) => challengeHash(challenge) === challengeRecord.challengeHash,
+                expectedOrigin: origin,
+                expectedRPID: rpID,
+                credential: {
+                    id: passkey.credentialID,
+                    publicKey: passkey.publicKey,
+                    counter: passkey.counter,
+                    transports: passkey.transports
+                },
+                requireUserVerification: true
+            });
+        } catch (error) {
+            return res.status(401).json({ message: 'Fingerprint verification failed. Please try again.' });
+        }
+        if (!verification.verified) {
+            return res.status(401).json({ message: 'Fingerprint verification failed. Please try again.' });
+        }
+
+        const counterUpdate = await User.updateOne(
+            { _id: user._id, 'passkeys.credentialID': passkey.credentialID },
+            { $set: { 'passkeys.$.counter': verification.authenticationInfo.newCounter } }
+        );
+        if (!counterUpdate.matchedCount) {
+            return res.status(401).json({ message: 'This passkey is no longer registered to an account.' });
+        }
+        return res.json({ token: createToken(user), user: publicUser(user) });
+    } catch (error) {
+        console.error('Unable to log in with passkey:', error);
+        return res.status(500).json({ message: 'Unable to complete fingerprint login right now.' });
     }
 });
 
