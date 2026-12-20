@@ -36,6 +36,26 @@ const batchViewButton = document.getElementById('batchViewButton');
 const chooseOwnerRoleButton = document.getElementById('chooseOwnerRole');
 const chooseSellerRoleButton = document.getElementById('chooseSellerRole');
 const switchRoleButton = document.getElementById('switchRoleButton');
+const adminDashboardButton = document.getElementById('adminDashboardButton');
+const adminView = document.getElementById('adminView');
+const backToWorkspaceButton = document.getElementById('backToWorkspaceButton');
+const adminTotalUsers = document.getElementById('adminTotalUsers');
+const adminBusinessOwners = document.getElementById('adminBusinessOwners');
+const adminSellers = document.getElementById('adminSellers');
+const adminActiveUsers = document.getElementById('adminActiveUsers');
+const adminUserFilters = document.getElementById('adminUserFilters');
+const adminUserSearch = document.getElementById('adminUserSearch');
+const adminRoleFilter = document.getElementById('adminRoleFilter');
+const adminUsersMessage = document.getElementById('adminUsersMessage');
+const adminUsersTableBody = document.getElementById('adminUsersTableBody');
+const adminPageSummary = document.getElementById('adminPageSummary');
+const adminPreviousPage = document.getElementById('adminPreviousPage');
+const adminNextPage = document.getElementById('adminNextPage');
+const adminActivityDialog = document.getElementById('adminActivityDialog');
+const adminActivityHeading = document.getElementById('activityDialogHeading');
+const adminActivityMessage = document.getElementById('adminActivityMessage');
+const adminActivityDetails = document.getElementById('adminActivityDetails');
+const closeAdminActivityButton = document.getElementById('closeAdminActivityButton');
 const capitalCard = document.getElementById('capitalCard');
 const registrationCard = document.getElementById('registrationCard');
 const batchCard = document.getElementById('batchCard');
@@ -112,6 +132,10 @@ const notice = document.getElementById('notice');
 const authTokenKey = 'profitCalculatorAuthToken';
 let authToken = localStorage.getItem(authTokenKey);
 let authMode = 'login';
+let currentUser = null;
+let workspaceHashBeforeAdmin = '#choose-role';
+let adminCurrentPage = 1;
+let adminTotalPages = 0;
 const webAuthnSupported = Boolean(window.PublicKeyCredential && navigator.credentials);
 const pendingResetToken = new URLSearchParams(location.search).get('resetToken');
 let currentRole = null;
@@ -281,6 +305,9 @@ function showAuth(message = '') {
 }
 
 function routeForHash(hash) {
+    if (hash === '#admin') {
+        return { role: 'admin', ownerView: 'register', hash: '#admin' };
+    }
     if (hash === '#owner' || hash === '#register') {
         return { role: 'owner', ownerView: 'register', hash: '#owner' };
     }
@@ -294,15 +321,20 @@ function routeForHash(hash) {
 }
 
 function showDashboard(user, forceRoleSelector = false) {
+    currentUser = user;
     authView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
     sessionControls.classList.remove('hidden');
+    adminDashboardButton.classList.toggle('hidden', user.isAdmin !== true);
     enableFingerprintButton.classList.toggle('hidden', !webAuthnSupported);
     setWebAuthnMessage(fingerprintWorkspaceMessage,
         webAuthnSupported ? '' : 'Fingerprint login is not available in this browser.');
     currentUsername.textContent = user.username;
-    const hash = forceRoleSelector ? '#choose-role' : location.hash;
-    const route = routeForHash(hash);
+    const requestedHash = forceRoleSelector ? '#choose-role' : location.hash;
+    const requestedRoute = routeForHash(requestedHash);
+    const route = requestedRoute.role === 'admin' && user.isAdmin !== true
+        ? routeForHash('#choose-role')
+        : requestedRoute;
     if (location.hash !== route.hash) {
         history.replaceState(null, '', `${location.pathname}${location.search}${route.hash}`);
     }
@@ -323,20 +355,29 @@ function setOwnerView(view) {
 }
 
 function applyWorkspaceHash(hash) {
-    const route = routeForHash(hash);
-    const roleChanged = route.role !== currentRole;
+    let route = routeForHash(hash);
+    if (route.role === 'admin' && (!currentUser || currentUser.isAdmin !== true)) {
+        route = routeForHash('#choose-role');
+    }
+    const enteringAdmin = route.role === 'admin' && adminView.classList.contains('hidden');
+    const roleChanged = route.role !== 'admin' && route.role !== currentRole;
     if (roleChanged) {
         clearRoleData();
         currentRole = route.role;
     }
 
     roleSelectorView.classList.toggle('hidden', route.role !== null);
+    adminView.classList.toggle('hidden', route.role !== 'admin');
     ownerWorkspace.classList.toggle('hidden', route.role !== 'owner');
     sellerWorkspace.classList.toggle('hidden', route.role !== 'seller');
     ownerNavigation.classList.toggle('hidden', route.role !== 'owner');
-    switchRoleButton.classList.toggle('hidden', route.role === null);
+    switchRoleButton.classList.toggle('hidden', route.role === null || route.role === 'admin');
     if (route.role === 'owner') {
         setOwnerView(route.ownerView);
+    }
+
+    if (enteringAdmin) {
+        loadAdminDashboard(1);
     }
 
     if (roleChanged && route.role) {
@@ -345,6 +386,10 @@ function applyWorkspaceHash(hash) {
 }
 
 function navigateToHash(hash) {
+    if (hash === '#admin' && location.hash !== '#admin') {
+        const currentRoute = routeForHash(location.hash);
+        workspaceHashBeforeAdmin = currentRoute.role === 'admin' ? '#choose-role' : currentRoute.hash;
+    }
     applyWorkspaceHash(hash);
     if (location.hash !== hash) {
         location.hash = hash;
@@ -413,6 +458,7 @@ function clearDashboardData() {
 
 function handleSessionExpired() {
     authToken = null;
+    currentUser = null;
     localStorage.removeItem(authTokenKey);
     clearDashboardData();
     setAuthMode('login');
@@ -442,6 +488,138 @@ async function requestJson(url, options = {}) {
     }
 
     return data;
+}
+
+function formatAdminDate(value) {
+    if (!value) return 'Not available';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
+}
+
+function workspaceRoleLabel(role) {
+    if (role === 'business-owner') return 'Business Owner';
+    if (role === 'seller') return 'Seller';
+    if (role === 'both') return 'Both';
+    return 'Not set';
+}
+
+function createAdminCell(value) {
+    const cell = document.createElement('td');
+    cell.textContent = value;
+    return cell;
+}
+
+function renderAdminUsers(data) {
+    const fragment = document.createDocumentFragment();
+    for (const user of data.users) {
+        const row = document.createElement('tr');
+        row.append(
+            createAdminCell(user.username),
+            createAdminCell(user.email)
+        );
+        const roleCell = document.createElement('td');
+        const roleBadge = document.createElement('span');
+        roleBadge.className = 'admin-role-badge';
+        roleBadge.textContent = workspaceRoleLabel(user.workspaceRole);
+        roleCell.append(roleBadge);
+        row.append(
+            roleCell,
+            createAdminCell(user.hasPasskey ? 'Yes' : 'No'),
+            createAdminCell(`${user.activitySummary.calculations} calculations / ${user.activitySummary.items} items`),
+            createAdminCell(formatAdminDate(user.lastActiveAt)),
+            createAdminCell(formatAdminDate(user.createdAt))
+        );
+        const activityCell = document.createElement('td');
+        const activityButton = document.createElement('button');
+        activityButton.type = 'button';
+        activityButton.className = 'button button-outline admin-activity-button';
+        activityButton.textContent = 'View Activity';
+        activityButton.addEventListener('click', () => showAdminActivity(user.id));
+        activityCell.append(activityButton);
+        row.append(activityCell);
+        fragment.append(row);
+    }
+    adminUsersTableBody.replaceChildren(fragment);
+    const total = data.pagination.total;
+    const first = total === 0 ? 0 : (data.pagination.page - 1) * data.pagination.limit + 1;
+    const last = Math.min(data.pagination.page * data.pagination.limit, total);
+    adminPageSummary.textContent = total
+        ? `Showing ${first}–${last} of ${total} users`
+        : 'No users found.';
+    adminCurrentPage = data.pagination.page;
+    adminTotalPages = data.pagination.totalPages;
+    adminPreviousPage.disabled = adminCurrentPage <= 1;
+    adminNextPage.disabled = adminTotalPages === 0 || adminCurrentPage >= adminTotalPages;
+    adminUsersMessage.textContent = '';
+}
+
+async function loadAdminUsers(page = 1) {
+    const params = new URLSearchParams({
+        search: adminUserSearch.value.trim(),
+        role: adminRoleFilter.value,
+        page: String(page),
+        limit: '25'
+    });
+    adminUsersMessage.textContent = 'Loading users…';
+    try {
+        const data = await requestJson(`/api/admin/users?${params.toString()}`);
+        renderAdminUsers(data);
+    } catch (error) {
+        adminUsersMessage.textContent = error.message;
+    }
+}
+
+async function loadAdminDashboard(page = 1) {
+    adminUsersMessage.textContent = 'Loading dashboard…';
+    try {
+        const [overview, users] = await Promise.all([
+            requestJson('/api/admin/overview'),
+            requestJson(`/api/admin/users?${new URLSearchParams({
+                search: adminUserSearch.value.trim(),
+                role: adminRoleFilter.value,
+                page: String(page),
+                limit: '25'
+            }).toString()}`)
+        ]);
+        adminTotalUsers.textContent = String(overview.totalUsers);
+        adminBusinessOwners.textContent = String(overview.businessOwners);
+        adminSellers.textContent = String(overview.sellers);
+        adminActiveUsers.textContent = String(overview.activeUsers24h);
+        renderAdminUsers(users);
+    } catch (error) {
+        adminUsersMessage.textContent = error.message;
+    }
+}
+
+function appendActivityDetail(label, value) {
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const description = document.createElement('dd');
+    description.textContent = value;
+    adminActivityDetails.append(term, description);
+}
+
+async function showAdminActivity(userId) {
+    adminActivityDetails.replaceChildren();
+    adminActivityHeading.textContent = 'User Activity';
+    adminActivityMessage.textContent = 'Loading activity…';
+    if (!adminActivityDialog.open) {
+        adminActivityDialog.showModal();
+    }
+    try {
+        const result = await requestJson(`/api/admin/users/${encodeURIComponent(userId)}/activity`);
+        adminActivityHeading.textContent = `${result.user.username} Activity`;
+        adminActivityMessage.textContent = result.user.email;
+        appendActivityDetail('Workspace', workspaceRoleLabel(result.activity.workspaceRole));
+        appendActivityDetail('Saved items', String(result.activity.items));
+        appendActivityDetail('Saved calculations', String(result.activity.calculations));
+        appendActivityDetail('Last registration', formatAdminDate(result.activity.lastRegistrationAt));
+        appendActivityDetail('Last calculation', formatAdminDate(result.activity.lastCalculationAt));
+        appendActivityDetail('Last active', formatAdminDate(result.activity.lastActiveAt));
+        appendActivityDetail('Joined', formatAdminDate(result.user.createdAt));
+    } catch (error) {
+        adminActivityMessage.textContent = error.message;
+    }
 }
 
 function makeCell(value) {
@@ -1047,12 +1225,28 @@ authForm.addEventListener('submit', async (event) => {
 
 logoutButton.addEventListener('click', () => {
     authToken = null;
+    currentUser = null;
     localStorage.removeItem(authTokenKey);
     clearDashboardData();
     setAuthMode('login');
     showAuth('You have logged out.', false);
     authUsernameInput.focus();
 });
+
+adminDashboardButton.addEventListener('click', () => navigateToHash('#admin'));
+backToWorkspaceButton.addEventListener('click', () => navigateToHash(workspaceHashBeforeAdmin));
+adminUserFilters.addEventListener('submit', (event) => {
+    event.preventDefault();
+    loadAdminUsers(1);
+});
+adminRoleFilter.addEventListener('change', () => loadAdminUsers(1));
+adminPreviousPage.addEventListener('click', () => {
+    if (adminCurrentPage > 1) loadAdminUsers(adminCurrentPage - 1);
+});
+adminNextPage.addEventListener('click', () => {
+    if (adminCurrentPage < adminTotalPages) loadAdminUsers(adminCurrentPage + 1);
+});
+closeAdminActivityButton.addEventListener('click', () => adminActivityDialog.close());
 
 chooseOwnerRoleButton.addEventListener('click', () => navigateToHash('#owner'));
 chooseSellerRoleButton.addEventListener('click', () => navigateToHash('#seller'));
@@ -1064,6 +1258,12 @@ window.addEventListener('hashchange', () => {
         return;
     }
     const route = routeForHash(location.hash);
+    if (route.role === 'admin' && (!currentUser || currentUser.isAdmin !== true)) {
+        history.replaceState(null, '', `${location.pathname}${location.search}#choose-role`);
+        applyWorkspaceHash('#choose-role');
+        setNotice('Administrator access is not available for this account.', true);
+        return;
+    }
     if (location.hash !== route.hash) {
         history.replaceState(null, '', `${location.pathname}${location.search}${route.hash}`);
     }

@@ -553,6 +553,211 @@ input[readonly] {
     font-weight: 700;
 }
 
+.admin-view {
+    display: grid;
+    min-width: 0;
+    gap: 18px;
+    margin-top: 20px;
+}
+
+.admin-heading,
+.admin-users-heading,
+.activity-dialog-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.admin-heading h2 {
+    margin-bottom: 6px;
+}
+
+.admin-description {
+    margin: 0;
+    color: #66738a;
+    font-size: 0.9rem;
+}
+
+.admin-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.admin-summary-card {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.admin-summary-card span {
+    color: #66738a;
+    font-size: 0.82rem;
+}
+
+.admin-summary-card strong {
+    color: #172033;
+    font-size: clamp(1.35rem, 3vw, 1.8rem);
+}
+
+.admin-users-panel {
+    min-width: 0;
+}
+
+.admin-users-heading {
+    align-items: flex-end;
+    margin-bottom: 16px;
+}
+
+.admin-users-heading h3 {
+    margin: 0;
+    font-size: 1.12rem;
+}
+
+.admin-filter-form {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) minmax(145px, auto) auto;
+    gap: 8px;
+    width: min(100%, 620px);
+}
+
+.admin-filter-form input,
+.admin-filter-form select {
+    min-width: 0;
+}
+
+.admin-filter-form .button {
+    min-width: 90px;
+}
+
+.admin-status {
+    min-height: 1.25em;
+    margin: 0 0 10px;
+    color: #66738a;
+    font-size: 0.84rem;
+}
+
+.admin-table-container {
+    max-width: 100%;
+}
+
+.admin-users-table {
+    min-width: 980px;
+}
+
+.admin-users-table th,
+.admin-users-table td {
+    padding: 11px 12px;
+    text-align: left;
+    vertical-align: middle;
+}
+
+.admin-users-table th {
+    background: #f6f8fc;
+    color: #52617a;
+    font-size: 0.76rem;
+    white-space: nowrap;
+}
+
+.admin-users-table td {
+    color: #39465c;
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+}
+
+.admin-role-badge {
+    display: inline-flex;
+    min-height: 27px;
+    align-items: center;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #edf2ff;
+    color: #3150a5;
+    font-size: 0.75rem;
+    font-weight: 750;
+    white-space: nowrap;
+}
+
+.admin-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 14px;
+    color: #66738a;
+    font-size: 0.82rem;
+}
+
+.admin-pagination > div {
+    display: flex;
+    gap: 8px;
+}
+
+.admin-pagination .button {
+    min-height: 38px;
+    padding: 8px 11px;
+}
+
+.admin-activity-dialog {
+    width: min(620px, calc(100vw - 24px));
+    max-height: min(80vh, 680px);
+    padding: 22px;
+    border: 0;
+    border-radius: 14px;
+    color: #172033;
+    box-shadow: 0 20px 70px rgba(20, 32, 54, 0.25);
+}
+
+.admin-activity-dialog::backdrop {
+    background: rgba(18, 29, 48, 0.48);
+}
+
+.activity-dialog-header {
+    margin-bottom: 16px;
+}
+
+.activity-dialog-header h2 {
+    font-size: 1.3rem;
+}
+
+.activity-dialog-close {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border: 1px solid #dce3ed;
+    border-radius: 8px;
+    background: #fff;
+    color: #39465c;
+    font-size: 1.45rem;
+    cursor: pointer;
+}
+
+.activity-details {
+    display: grid;
+    grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr);
+    gap: 10px 14px;
+    margin: 0;
+}
+
+.activity-details dt {
+    color: #66738a;
+    font-size: 0.82rem;
+}
+
+.activity-details dd {
+    min-width: 0;
+    margin: 0;
+    color: #172033;
+    font-size: 0.86rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
 .auth-card {
     max-width: 470px;
     margin: 32px auto 0;
@@ -972,6 +1177,10 @@ td {
         grid-template-columns: 1fr;
     }
 
+    .admin-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .seller-workspace-grid {
         grid-template-columns: 1fr;
     }
@@ -1020,6 +1229,27 @@ td {
     .capital-form,
     .capital-summary {
         grid-template-columns: 1fr;
+    }
+
+    .admin-heading {
+        align-items: flex-start;
+    }
+
+    .admin-heading > .button {
+        width: 100%;
+    }
+
+    .admin-filter-form {
+        grid-template-columns: minmax(0, 1fr);
+        width: 100%;
+    }
+
+    .admin-filter-form .button {
+        width: 100%;
+    }
+
+    .admin-activity-dialog {
+        padding: 18px;
     }
 
     .capital-form .button {

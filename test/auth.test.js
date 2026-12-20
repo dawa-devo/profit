@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
 process.env.JWT_SECRET = 'test-secret-for-auth-suite-with-more-than-32-characters';
@@ -8,6 +9,7 @@ delete process.env.SMTP_HOST;
 delete process.env.SMTP_FROM;
 delete process.env.SMTP_USER;
 delete process.env.SMTP_PASS;
+delete process.env.ADMIN_EMAILS;
 
 const app = require('../server');
 const User = require('../models/User');
@@ -19,9 +21,15 @@ const WebAuthnChallenge = require('../models/WebAuthnChallenge');
 const userId = '507f1f77bcf86cd799439011';
 const itemId = '507f1f77bcf86cd799439012';
 const secondItemId = '507f1f77bcf86cd799439013';
+const adminId = '507f1f77bcf86cd799439014';
+const sellerUserId = '507f1f77bcf86cd799439015';
 let server;
 let baseUrl;
 let savedUser;
+let adminTestUsers = [];
+let adminItemRecords = [];
+let adminCalculationRecords = [];
+let adminSummaryRecords = [];
 const savedWebAuthnChallenges = [];
 let savedCreatedItem;
 let savedInsertedItems = [];
@@ -33,19 +41,65 @@ let savedSummaryFilter;
 let allowItemLookup = true;
 let savedStartingCapital = 0;
 
+function getDistinctUserIds(records, field, filter) {
+    const matchesRole = (record) => {
+        if (!filter.$or) {
+            return record.role === filter.role;
+        }
+        return filter.$or.some((condition) => typeof condition.role === 'string'
+            ? record.role === condition.role
+            : condition.role && condition.role.$exists === false && record.role === undefined);
+    };
+    return [...new Set(records.filter(matchesRole).map((record) => record[field]))];
+}
+
+function aggregateRecords(records, pipeline) {
+    const userIds = new Set(pipeline[0].$match.userId.$in.map(String));
+    const dateField = pipeline[1].$group.lastAt.$max.slice(1);
+    const groups = new Map();
+    for (const record of records) {
+        const key = String(record.userId);
+        if (!userIds.has(key)) continue;
+        if (!groups.has(key)) {
+            groups.set(key, { _id: record.userId, count: 0, lastAt: null, roles: [] });
+        }
+        const group = groups.get(key);
+        group.count += 1;
+        const date = record[dateField];
+        if (date && (!group.lastAt || date > group.lastAt)) {
+            group.lastAt = date;
+        }
+        const role = record.role || 'owner';
+        if (!group.roles.includes(role)) {
+            group.roles.push(role);
+        }
+    }
+    return [...groups.values()];
+}
+
 before(async () => {
     mongoose.connect = async () => mongoose;
     delete process.env.SMTP_HOST;
     delete process.env.SMTP_FROM;
     delete process.env.SMTP_USER;
     delete process.env.SMTP_PASS;
+    delete process.env.ADMIN_EMAILS;
     User.exists = async (filter) => filter.username === 'existing' ||
         filter.email === 'taken@example.com' ? { _id: userId } : null;
     User.create = async (user) => {
-        savedUser = { ...user, _id: userId };
+        savedUser = { ...user, passkeys: [], _id: userId };
         return savedUser;
     };
     User.updateOne = async (filter, update) => {
+        const matchingUser = adminTestUsers.find((user) => String(user._id) === String(filter._id)) ||
+            (savedUser && String(savedUser._id) === String(filter._id) ? savedUser : null);
+        if (update.$set && (update.$set.lastActiveAt || update.$set.lastLoginAt)) {
+            if (!matchingUser) {
+                return { matchedCount: 0 };
+            }
+            Object.assign(matchingUser, update.$set);
+            return { matchedCount: 1 };
+        }
         if (update.$push && update.$push.passkeys) {
             if (!savedUser || String(filter._id) !== userId ||
                 savedUser.passkeys.some((entry) => entry.credentialID === update.$push.passkeys.credentialID)) {
@@ -89,7 +143,7 @@ before(async () => {
                 }
             }
             if (filter['passkeys.credentialID']) {
-                return savedUser.passkeys.some((entry) =>
+                return (savedUser.passkeys || []).some((entry) =>
                     entry.credentialID === filter['passkeys.credentialID'])
                     ? savedUser
                     : null;
@@ -98,16 +152,62 @@ before(async () => {
         }
     });
     User.findById = (id) => ({
-        select: async (fields) => id === userId
-            ? {
-                _id: userId,
-                username: savedUser.username,
-                email: savedUser.email,
-                passkeys: savedUser.passkeys || [],
-                ...(fields.includes('startingCapital') ? { startingCapital: savedStartingCapital } : {})
-            }
-            : null
+        select: async (fields) => {
+            const user = adminTestUsers.find((entry) => String(entry._id) === String(id)) ||
+                (savedUser && String(savedUser._id) === String(id) ? savedUser : null);
+            return user
+                ? {
+                    ...user,
+                    ...(fields.includes('startingCapital') ? { startingCapital: savedStartingCapital } : {})
+                }
+                : null;
+        }
     });
+    User.find = (filter) => {
+        let results = adminTestUsers.filter((user) => {
+            if (filter._id && !filter._id.$in.some((id) => String(id) === String(user._id))) {
+                return false;
+            }
+            if (filter.$or && !filter.$or.some((condition) => {
+                const field = Object.keys(condition)[0];
+                return condition[field].test(user[field] || '');
+            })) {
+                return false;
+            }
+            return true;
+        });
+        const query = {
+            sort() { return this; },
+            skip(count) {
+                results = results.slice(count);
+                return this;
+            },
+            limit(count) {
+                results = results.slice(0, count);
+                return this;
+            },
+            select: async () => results
+        };
+        return query;
+    };
+    User.countDocuments = async (filter = {}) => {
+        if (filter.lastActiveAt) {
+            return adminTestUsers.filter((user) =>
+                user.lastActiveAt && user.lastActiveAt >= filter.lastActiveAt.$gte).length;
+        }
+        return adminTestUsers.filter((user) => {
+            if (filter._id && !filter._id.$in.some((id) => String(id) === String(user._id))) {
+                return false;
+            }
+            if (filter.$or && !filter.$or.some((condition) => {
+                const field = Object.keys(condition)[0];
+                return condition[field].test(user[field] || '');
+            })) {
+                return false;
+            }
+            return true;
+        }).length;
+    };
     User.findByIdAndUpdate = (id, update) => ({
         select: async () => {
             if (id !== userId) {
@@ -160,10 +260,16 @@ before(async () => {
         savedItemFilter = filter;
         return null;
     };
+    Item.countDocuments = async () => adminItemRecords.length;
+    Item.distinct = async (field, filter) => getDistinctUserIds(adminItemRecords, field, filter);
+    Item.aggregate = async (pipeline) => aggregateRecords(adminItemRecords, pipeline);
     Calculation.find = (filter) => {
         savedCalculationFilter = filter;
         return { sort: async () => [] };
     };
+    Calculation.countDocuments = async () => adminCalculationRecords.length;
+    Calculation.distinct = async (field, filter) => getDistinctUserIds(adminCalculationRecords, field, filter);
+    Calculation.aggregate = async (pipeline) => aggregateRecords(adminCalculationRecords, pipeline);
     Calculation.create = async (calculation) => {
         savedCreatedCalculation = calculation;
         return calculation;
@@ -172,6 +278,9 @@ before(async () => {
         savedSummaryFilter = filter;
         return { sort: async () => savedCalculationSummaries };
     };
+    CalculationSummary.countDocuments = async () => adminSummaryRecords.length;
+    CalculationSummary.distinct = async (field, filter) => getDistinctUserIds(adminSummaryRecords, field, filter);
+    CalculationSummary.aggregate = async (pipeline) => aggregateRecords(adminSummaryRecords, pipeline);
     CalculationSummary.create = async (summary) => {
         const savedSummary = { ...summary, calculatedAt: new Date() };
         savedCalculationSummaries.push(savedSummary);
@@ -229,7 +338,8 @@ test('signup validates fields, hashes the password, and returns no hash', async 
     assert.equal(savedUser.email, 'newuser@example.com');
     assert.notEqual(savedUser.passwordHash, 'password123');
     assert.equal(await bcrypt.compare('password123', savedUser.passwordHash), true);
-    assert.deepEqual(Object.keys(body.user).sort(), ['email', 'id', 'username']);
+    assert.deepEqual(Object.keys(body.user).sort(), ['email', 'id', 'isAdmin', 'username']);
+    assert.equal(body.user.isAdmin, false);
     assert.ok(body.token);
 });
 
@@ -758,4 +868,119 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(historyResponse.status, 200);
     assert.ok(history.some((entry) => Array.isArray(entry.items) && entry.netProfit === 80));
     assert.equal(String(savedSummaryFilter.userId), userId);
+});
+
+test('admin APIs enforce server authorization and return safe, searchable user activity', async () => {
+    const now = Date.now();
+    const ownerUser = {
+        ...savedUser,
+        _id: userId,
+        username: 'owner.person',
+        email: 'owner@example.com',
+        isAdmin: false,
+        passkeys: [{
+            credentialID: 'owner-credential-id',
+            publicKey: Buffer.from('private-to-admin-api-test'),
+            counter: 1
+        }],
+        createdAt: new Date(now - 1 * 24 * 60 * 60 * 1000),
+        lastLoginAt: new Date(now - 4 * 60 * 60 * 1000),
+        lastActiveAt: new Date(now - 3 * 60 * 60 * 1000)
+    };
+    const sellerUser = {
+        _id: sellerUserId,
+        username: 'seller.person',
+        email: 'seller@example.com',
+        isAdmin: false,
+        passkeys: [],
+        createdAt: new Date(now - 20 * 24 * 60 * 60 * 1000),
+        lastLoginAt: new Date(now - 3 * 24 * 60 * 60 * 1000),
+        lastActiveAt: new Date(now - 3 * 24 * 60 * 60 * 1000)
+    };
+    const adminUser = {
+        _id: adminId,
+        username: 'admin.person',
+        email: 'admin@example.com',
+        isAdmin: false,
+        passkeys: [],
+        createdAt: new Date(now - 10 * 24 * 60 * 60 * 1000),
+        lastLoginAt: new Date(now - 9 * 24 * 60 * 60 * 1000),
+        lastActiveAt: new Date(now - 8 * 24 * 60 * 60 * 1000)
+    };
+    savedUser = ownerUser;
+    adminTestUsers = [adminUser, ownerUser, sellerUser];
+    adminItemRecords = [
+        { userId, role: 'owner', createdAt: new Date(now - 2 * 60 * 60 * 1000) },
+        { userId: sellerUserId, role: 'seller', createdAt: new Date(now - 2 * 24 * 60 * 60 * 1000) }
+    ];
+    adminCalculationRecords = [
+        { userId, role: 'owner', calculatedAt: new Date(now - 90 * 60 * 1000) },
+        { userId: sellerUserId, role: 'seller', calculatedAt: new Date(now - 24 * 60 * 60 * 1000) }
+    ];
+    adminSummaryRecords = [
+        { userId: sellerUserId, role: 'seller', calculatedAt: new Date(now - 12 * 60 * 60 * 1000) }
+    ];
+    process.env.ADMIN_EMAILS = ' admin@example.com ';
+    const regularToken = jwt.sign({ sub: userId }, process.env.JWT_SECRET);
+    const adminToken = jwt.sign({ sub: adminId }, process.env.JWT_SECRET);
+
+    for (const path of [
+        '/api/admin/overview',
+        '/api/admin/users',
+        `/api/admin/users/${sellerUserId}/activity`
+    ]) {
+        const response = await fetch(`${baseUrl}${path}`, {
+            headers: { Authorization: `Bearer ${regularToken}` }
+        });
+        assert.equal(response.status, 403);
+    }
+
+    const overviewResponse = await fetch(`${baseUrl}/api/admin/overview`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const overview = await overviewResponse.json();
+    assert.equal(overviewResponse.status, 200);
+    assert.equal(overview.totalUsers, 3);
+    assert.equal(overview.businessOwners, 1);
+    assert.equal(overview.sellers, 1);
+    assert.equal(overview.unsetUsers, 1);
+    assert.equal(overview.activeUsers24h, 2);
+    assert.equal(overview.activeUsers7d, 3);
+    assert.equal(overview.totalInventoryRecords, 2);
+    assert.equal(overview.totalSavedCalculations, 3);
+
+    const allUsersResponse = await fetch(`${baseUrl}/api/admin/users?page=1&limit=2`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const allUsersBody = await allUsersResponse.json();
+    assert.equal(allUsersResponse.status, 200);
+    assert.equal(allUsersBody.pagination.total, 3);
+    assert.equal(allUsersBody.users.length, 2);
+    assert.equal(allUsersBody.users.find((user) => user.id === userId).workspaceRole, 'business-owner');
+    assert.equal(allUsersBody.users.find((user) => user.id === userId).hasPasskey, true);
+
+    const searchedUsersResponse = await fetch(`${baseUrl}/api/admin/users?search=seller`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const searchedUsersBody = await searchedUsersResponse.json();
+    assert.deepEqual(searchedUsersBody.users.map((user) => user.username), ['seller.person']);
+
+    const sellerUsersResponse = await fetch(`${baseUrl}/api/admin/users?role=seller`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const sellerUsersBody = await sellerUsersResponse.json();
+    assert.deepEqual(sellerUsersBody.users.map((user) => user.workspaceRole), ['seller']);
+
+    const activityResponse = await fetch(`${baseUrl}/api/admin/users/${sellerUserId}/activity`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const activityBody = await activityResponse.json();
+    assert.equal(activityResponse.status, 200);
+    assert.equal(activityBody.activity.workspaceRole, 'seller');
+    assert.equal(activityBody.activity.items, 1);
+    assert.equal(activityBody.activity.calculations, 2);
+
+    const safePayload = JSON.stringify({ users: allUsersBody.users, activity: activityBody });
+    assert.doesNotMatch(safePayload, /passwordHash|resetPasswordTokenHash|resetPasswordExpiresAt|publicKey|credentialID/);
+    assert.equal(allUsersBody.users.some((user) => user.isAdmin), true);
 });

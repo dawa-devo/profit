@@ -22,6 +22,7 @@
             role="tab" aria-selected="false" aria-controls="batchCard">Calculate a Batch</button>
         </nav>
         <span id="currentUsername" class="current-username"></span>
+        <button type="button" id="adminDashboardButton" class="button button-outline hidden">Admin Dashboard</button>
         <button type="button" id="enableFingerprintButton" class="button button-outline fingerprint-enable-button hidden">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M12 11a2 2 0 0 0-2 2c0 3.2-.5 5.5-1.6 7.5M12 7a6 6 0 0 0-6 6c0 2.4-.3 4.4-1.1 6.2M12 3a10 10 0 0 0-10 10c0 1.4-.1 2.7-.5 4M12 11a2 2 0 0 1 2 2c0 3.8-.6 6.2-1.5 8M18 13c0 2.2-.2 4.1-.6 5.8M12 7a6 6 0 0 1 6 6"></path>
@@ -147,6 +148,95 @@
           </button>
         </div>
       </section>
+
+      <section id="adminView" class="admin-view hidden" aria-labelledby="adminHeading">
+        <div class="admin-heading">
+          <div>
+            <p class="eyebrow">ACCOUNT MONITORING</p>
+            <h2 id="adminHeading">Admin Dashboard</h2>
+            <p class="admin-description">Review registered accounts and recent workspace activity.</p>
+          </div>
+          <button type="button" id="backToWorkspaceButton" class="button button-outline">Back to Workspace</button>
+        </div>
+
+        <div class="admin-summary-grid" aria-label="User summary">
+          <article class="card admin-summary-card">
+            <span>Total Users</span>
+            <strong id="adminTotalUsers">—</strong>
+          </article>
+          <article class="card admin-summary-card">
+            <span>Business Owners</span>
+            <strong id="adminBusinessOwners">—</strong>
+          </article>
+          <article class="card admin-summary-card">
+            <span>Sellers</span>
+            <strong id="adminSellers">—</strong>
+          </article>
+          <article class="card admin-summary-card">
+            <span>Active Users (24h)</span>
+            <strong id="adminActiveUsers">—</strong>
+          </article>
+        </div>
+
+        <section class="card admin-users-panel" aria-labelledby="adminUsersHeading">
+          <div class="admin-users-heading">
+            <div>
+              <p class="eyebrow">REGISTERED ACCOUNTS</p>
+              <h3 id="adminUsersHeading">Users</h3>
+            </div>
+            <form id="adminUserFilters" class="admin-filter-form">
+              <label class="visually-hidden" for="adminUserSearch">Search username or email</label>
+              <input type="search" id="adminUserSearch" name="search"
+                placeholder="Search username or email" maxlength="100">
+              <label class="visually-hidden" for="adminRoleFilter">Filter by workspace</label>
+              <select id="adminRoleFilter" name="role">
+                <option value="all">All roles</option>
+                <option value="owner">Business Owner</option>
+                <option value="seller">Seller</option>
+              </select>
+              <button type="submit" class="button button-primary">Search</button>
+            </form>
+          </div>
+          <p id="adminUsersMessage" class="admin-status" role="status" aria-live="polite"></p>
+          <div class="table-container admin-table-container">
+            <table class="admin-users-table">
+              <thead>
+                <tr>
+                  <th scope="col">Username</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Fingerprint Enabled</th>
+                  <th scope="col">Saved Records / Items</th>
+                  <th scope="col">Last Active</th>
+                  <th scope="col">Joined Date</th>
+                  <th scope="col">Activity</th>
+                </tr>
+              </thead>
+              <tbody id="adminUsersTableBody"></tbody>
+            </table>
+          </div>
+          <div class="admin-pagination">
+            <span id="adminPageSummary" aria-live="polite"></span>
+            <div>
+              <button type="button" id="adminPreviousPage" class="button button-outline">Previous</button>
+              <button type="button" id="adminNextPage" class="button button-outline">Next</button>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <dialog id="adminActivityDialog" class="admin-activity-dialog" aria-labelledby="activityDialogHeading">
+        <div class="activity-dialog-header">
+          <div>
+            <p class="eyebrow">USER DETAILS</p>
+            <h2 id="activityDialogHeading">User Activity</h2>
+          </div>
+          <button type="button" id="closeAdminActivityButton" class="activity-dialog-close"
+            aria-label="Close activity details">×</button>
+        </div>
+        <p id="adminActivityMessage" class="admin-status" role="status" aria-live="polite"></p>
+        <dl id="adminActivityDetails" class="activity-details"></dl>
+      </dialog>
 
       <div id="ownerWorkspace" class="hidden">
       <section class="card capital-card" id="capitalCard" aria-labelledby="capitalHeading">

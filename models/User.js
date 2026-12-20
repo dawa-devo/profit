@@ -20,6 +20,9 @@ const userSchema = new mongoose.Schema({
         match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/
     },
     startingCapital: { type: Number, min: 0, default: 0 },
+    isAdmin: { type: Boolean, default: false },
+    lastLoginAt: { type: Date, default: null },
+    lastActiveAt: { type: Date, default: null },
     passwordHash: { type: String, required: true, select: false },
     passkeys: [{
         credentialID: { type: String, required: true },

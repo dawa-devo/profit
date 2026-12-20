@@ -76,12 +76,165 @@ function publicUser(user) {
     return {
         id: user._id.toString(),
         username: user.username,
-        email: user.email
+        email: user.email,
+        isAdmin: isAdminUser(user)
     };
+}
+
+function configuredAdminEmails() {
+    return new Set((process.env.ADMIN_EMAILS || '')
+        .split(',')
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean));
+}
+
+function isAdminUser(user) {
+    return user.isAdmin === true || configuredAdminEmails().has(String(user.email || '').toLowerCase());
 }
 
 function createToken(user) {
     return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+}
+
+async function requireAdmin(req, res, next) {
+    try {
+        const user = await User.findById(req.userId).select('_id email isAdmin');
+        if (!user || !isAdminUser(user)) {
+            return res.status(403).json({ message: 'Administrator access is required.' });
+        }
+        req.adminUser = user;
+        return next();
+    } catch (error) {
+        console.error('Unable to verify administrator access:', error);
+        return res.status(500).json({ message: 'Unable to verify administrator access.' });
+    }
+}
+
+async function trackUserActivity(req, res, next) {
+    try {
+        const result = await User.updateOne(
+            { _id: req.userId },
+            { $set: { lastActiveAt: new Date() } }
+        );
+        if (!result.matchedCount) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
+        return next();
+    } catch (error) {
+        console.error('Unable to update user activity:', error);
+        return res.status(500).json({ message: 'Unable to update account activity.' });
+    }
+}
+
+function workspaceRoleFromActivity(activity) {
+    const roles = activity ? activity.roles : new Set();
+    const hasOwner = roles.has('owner');
+    const hasSeller = roles.has('seller');
+    if (hasOwner && hasSeller) return 'both';
+    if (hasOwner) return 'business-owner';
+    if (hasSeller) return 'seller';
+    return 'not-set';
+}
+
+async function userIdsForWorkspaceRole(role) {
+    const roleFilter = role === 'owner'
+        ? { $or: [{ role: 'owner' }, { role: { $exists: false } }] }
+        : { role: 'seller' };
+    const userIds = await Promise.all([
+        Item.distinct('userId', roleFilter),
+        Calculation.distinct('userId', roleFilter),
+        CalculationSummary.distinct('userId', roleFilter)
+    ]);
+    return [...new Map(userIds.flat().map((id) => [id.toString(), id])).values()];
+}
+
+async function aggregateUserActivity(userIds) {
+    const activityByUser = new Map();
+    for (const id of userIds) {
+        activityByUser.set(id.toString(), {
+            items: 0,
+            calculations: 0,
+            lastItemAt: null,
+            lastCalculationAt: null,
+            lastRecordAt: null,
+            roles: new Set()
+        });
+    }
+    if (userIds.length === 0) {
+        return activityByUser;
+    }
+
+    const recordGroups = await Promise.all([
+        {
+            model: Item,
+            activityKey: 'items',
+            dateField: 'createdAt'
+        },
+        {
+            model: Calculation,
+            activityKey: 'calculations',
+            dateField: 'calculatedAt'
+        },
+        {
+            model: CalculationSummary,
+            activityKey: 'calculations',
+            dateField: 'calculatedAt'
+        }
+    ].map(async ({ model, activityKey, dateField }) => ({
+        activityKey,
+        records: await model.aggregate([
+            { $match: { userId: { $in: userIds } } },
+            {
+                $group: {
+                    _id: '$userId',
+                    count: { $sum: 1 },
+                    lastAt: { $max: `$${dateField}` },
+                    roles: { $addToSet: { $ifNull: ['$role', 'owner'] } }
+                }
+            }
+        ])
+    })));
+
+    for (const { activityKey, records } of recordGroups) {
+        for (const record of records) {
+            const activity = activityByUser.get(record._id.toString());
+            if (!activity) continue;
+            activity[activityKey] += record.count;
+            if (activityKey === 'items' && record.lastAt &&
+                (!activity.lastItemAt || record.lastAt > activity.lastItemAt)) {
+                activity.lastItemAt = record.lastAt;
+            }
+            if (activityKey === 'calculations' && record.lastAt &&
+                (!activity.lastCalculationAt || record.lastAt > activity.lastCalculationAt)) {
+                activity.lastCalculationAt = record.lastAt;
+            }
+            if (record.lastAt && (!activity.lastRecordAt || record.lastAt > activity.lastRecordAt)) {
+                activity.lastRecordAt = record.lastAt;
+            }
+            for (const role of record.roles || []) {
+                if (role === 'owner' || role === 'seller') activity.roles.add(role);
+            }
+        }
+    }
+    return activityByUser;
+}
+
+function adminSafeUser(user, activity) {
+    return {
+        id: user._id.toString(),
+        username: user.username,
+        email: user.email,
+        workspaceRole: workspaceRoleFromActivity(activity),
+        isAdmin: isAdminUser(user),
+        hasPasskey: Boolean(user.passkeys && user.passkeys.length),
+        createdAt: user.createdAt || null,
+        lastLoginAt: user.lastLoginAt || null,
+        lastActiveAt: user.lastActiveAt || (activity && activity.lastRecordAt) || null,
+        activitySummary: {
+            items: activity ? activity.items : 0,
+            calculations: activity ? activity.calculations : 0
+        }
+    };
 }
 
 function getWebAuthnConfiguration() {
@@ -196,7 +349,14 @@ app.post('/api/auth/register', async (req, res) => {
         }
 
         const passwordHash = await bcrypt.hash(password, 12);
-        const user = await User.create({ username, email, passwordHash });
+        const now = new Date();
+        const user = await User.create({
+            username,
+            email,
+            passwordHash,
+            lastLoginAt: now,
+            lastActiveAt: now
+        });
         return res.status(201).json({ token: createToken(user), user: publicUser(user) });
     } catch (error) {
         if (duplicateAccountResponse(error, res)) {
@@ -228,6 +388,14 @@ app.post('/api/auth/login', async (req, res) => {
             return res.status(401).json({ message: 'Invalid username or password.' });
         }
 
+        const now = new Date();
+        const activityUpdate = await User.updateOne(
+            { _id: user._id },
+            { $set: { lastLoginAt: now, lastActiveAt: now } }
+        );
+        if (!activityUpdate.matchedCount) {
+            return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
+        }
         return res.json({ token: createToken(user), user: publicUser(user) });
     } catch (error) {
         console.error('Unable to log in user:', error);
@@ -235,7 +403,7 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
-app.post('/api/auth/webauthn/register-options', authenticate, async (req, res) => {
+app.post('/api/auth/webauthn/register-options', authenticate, trackUserActivity, async (req, res) => {
     try {
         const user = await User.findById(req.userId).select('_id username passkeys');
         if (!user) {
@@ -267,7 +435,7 @@ app.post('/api/auth/webauthn/register-options', authenticate, async (req, res) =
     }
 });
 
-app.post('/api/auth/webauthn/register-verify', authenticate, async (req, res) => {
+app.post('/api/auth/webauthn/register-verify', authenticate, trackUserActivity, async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const credential = body.credential;
     if (!credential || typeof credential !== 'object' || !credential.response ||
@@ -410,9 +578,16 @@ app.post('/api/auth/webauthn/login-verify', async (req, res) => {
             return res.status(401).json({ message: 'Fingerprint verification failed. Please try again.' });
         }
 
+        const now = new Date();
         const counterUpdate = await User.updateOne(
             { _id: user._id, 'passkeys.credentialID': passkey.credentialID },
-            { $set: { 'passkeys.$.counter': verification.authenticationInfo.newCounter } }
+            {
+                $set: {
+                    'passkeys.$.counter': verification.authenticationInfo.newCounter,
+                    lastLoginAt: now,
+                    lastActiveAt: now
+                }
+            }
         );
         if (!counterUpdate.matchedCount) {
             return res.status(401).json({ message: 'This passkey is no longer registered to an account.' });
@@ -530,9 +705,9 @@ app.post('/api/auth/reset-password', async (req, res) => {
     }
 });
 
-app.get('/api/auth/me', authenticate, async (req, res) => {
+app.get('/api/auth/me', authenticate, trackUserActivity, async (req, res) => {
     try {
-        const user = await User.findById(req.userId).select('_id username email');
+        const user = await User.findById(req.userId).select('_id username email isAdmin');
         if (!user) {
             return res.status(401).json({ message: 'This account no longer exists. Please log in again.' });
         }
@@ -540,6 +715,129 @@ app.get('/api/auth/me', authenticate, async (req, res) => {
     } catch (error) {
         console.error('Unable to load authenticated user:', error);
         return res.status(500).json({ message: 'Unable to verify the current user.' });
+    }
+});
+
+app.use('/api/admin', authenticate, requireAdmin, trackUserActivity);
+
+app.get('/api/admin/overview', async (req, res) => {
+    try {
+        const now = Date.now();
+        const [totalUsers, activeUsers24h, activeUsers7d, totalInventoryRecords,
+            savedCalculations, savedCalculationSummaries, ownerIds, sellerIds] = await Promise.all([
+            User.countDocuments({}),
+            User.countDocuments({ lastActiveAt: { $gte: new Date(now - 24 * 60 * 60 * 1000) } }),
+            User.countDocuments({ lastActiveAt: { $gte: new Date(now - 7 * 24 * 60 * 60 * 1000) } }),
+            Item.countDocuments({}),
+            Calculation.countDocuments({}),
+            CalculationSummary.countDocuments({}),
+            userIdsForWorkspaceRole('owner'),
+            userIdsForWorkspaceRole('seller')
+        ]);
+        const usedIds = [...new Map([...ownerIds, ...sellerIds]
+            .map((id) => [id.toString(), id])).values()];
+        const [businessOwners, sellers, usersWithWorkspace] = await Promise.all([
+            User.countDocuments({ _id: { $in: ownerIds } }),
+            User.countDocuments({ _id: { $in: sellerIds } }),
+            User.countDocuments({ _id: { $in: usedIds } })
+        ]);
+
+        return res.json({
+            totalUsers,
+            businessOwners,
+            sellers,
+            unsetUsers: Math.max(0, totalUsers - usersWithWorkspace),
+            activeUsers24h,
+            activeUsers7d,
+            totalSavedCalculations: savedCalculations + savedCalculationSummaries,
+            totalInventoryRecords
+        });
+    } catch (error) {
+        console.error('Unable to load admin overview:', error);
+        return res.status(500).json({ message: 'Unable to load the administrator overview.' });
+    }
+});
+
+app.get('/api/admin/users', async (req, res) => {
+    const rawSearch = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const role = typeof req.query.role === 'string' ? req.query.role : 'all';
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 25 : Number(req.query.limit);
+    if (rawSearch.length > 100) {
+        return res.status(400).json({ message: 'Search text must be 100 characters or fewer.' });
+    }
+    if (!['all', 'owner', 'seller'].includes(role)) {
+        return res.status(400).json({ message: 'Role must be all, owner, or seller.' });
+    }
+    if (!Number.isSafeInteger(page) || page < 1 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+        return res.status(400).json({ message: 'Page must be positive and limit must be between 1 and 100.' });
+    }
+
+    const userQuery = {};
+    if (rawSearch) {
+        const escapedSearch = rawSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const searchExpression = new RegExp(escapedSearch, 'i');
+        userQuery.$or = [{ username: searchExpression }, { email: searchExpression }];
+    }
+
+    try {
+        if (role !== 'all') {
+            userQuery._id = { $in: await userIdsForWorkspaceRole(role) };
+        }
+        const [total, users] = await Promise.all([
+            User.countDocuments(userQuery),
+            User.find(userQuery)
+                .sort({ createdAt: -1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .select('_id username email isAdmin passkeys.credentialID createdAt lastLoginAt lastActiveAt')
+        ]);
+        const activityByUser = await aggregateUserActivity(users.map((user) => user._id));
+        return res.json({
+            users: users.map((user) => adminSafeUser(
+                user,
+                activityByUser.get(user._id.toString())
+            )),
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
+        });
+    } catch (error) {
+        console.error('Unable to load admin user list:', error);
+        return res.status(500).json({ message: 'Unable to load the user list.' });
+    }
+});
+
+app.get('/api/admin/users/:id/activity', async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ message: 'Invalid user ID.' });
+    }
+    try {
+        const user = await User.findById(req.params.id)
+            .select('_id username email isAdmin passkeys.credentialID createdAt lastLoginAt lastActiveAt');
+        if (!user) {
+            return res.status(404).json({ message: 'User not found.' });
+        }
+        const activityByUser = await aggregateUserActivity([user._id]);
+        const activity = activityByUser.get(user._id.toString());
+        return res.json({
+            user: adminSafeUser(user, activity),
+            activity: {
+                workspaceRole: workspaceRoleFromActivity(activity),
+                items: activity.items,
+                calculations: activity.calculations,
+                lastRegistrationAt: activity.lastItemAt,
+                lastCalculationAt: activity.lastCalculationAt,
+                lastActiveAt: user.lastActiveAt || activity.lastRecordAt || null
+            }
+        });
+    } catch (error) {
+        console.error('Unable to load admin user activity:', error);
+        return res.status(500).json({ message: 'Unable to load user activity.' });
     }
 });
 
@@ -602,9 +900,9 @@ function parsePurchaseDate(value) {
     return date;
 }
 
-app.use('/api/items', authenticate);
-app.use('/api/calculations', authenticate);
-app.use('/api/capital', authenticate);
+app.use('/api/items', authenticate, trackUserActivity);
+app.use('/api/calculations', authenticate, trackUserActivity);
+app.use('/api/capital', authenticate, trackUserActivity);
 
 app.get('/api/capital', async (req, res) => {
     try {
