@@ -4,6 +4,14 @@ const summaryItemSchema = new mongoose.Schema({
     itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
     itemName: { type: String, required: true, trim: true, maxlength: 120 },
     buyingPrice: { type: Number, required: true, min: 0 },
+    unitsPerPack: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 1000000,
+        validate: { validator: Number.isSafeInteger, message: 'Units per pack must be a whole number.' },
+        default: 12
+    },
     sellingPrice: { type: Number, required: true, min: 0 },
     quantity: {
         type: Number,

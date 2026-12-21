@@ -90,6 +90,12 @@ const savedProfitSummary = document.getElementById('savedProfitSummary');
 const itemForm = document.getElementById('itemForm');
 const itemNameInput = document.getElementById('itemName');
 const buyingPriceInput = document.getElementById('buyingPrice');
+const unitsPerPackInput = document.getElementById('unitsPerPack');
+const unitPackPresets = document.getElementById('unitPackPresets');
+const customUnitsPerPackToggle = document.getElementById('customUnitsPerPackToggle');
+const customUnitsPerPackControl = document.getElementById('customUnitsPerPackControl');
+const buyingPriceLabel = document.getElementById('buyingPriceLabel');
+const buyingPriceHelp = document.getElementById('buyingPriceHelp');
 const ownerSellingPriceInput = document.getElementById('ownerSellingPrice');
 const ownerUnitProfitPreview = document.getElementById('ownerUnitProfitPreview');
 const purchaseDateInput = document.getElementById('purchaseDate');
@@ -140,20 +146,57 @@ function formatMoney(value) {
     return Number(value).toFixed(2);
 }
 
+function getUnitsPerPack() {
+    const value = unitsPerPackInput.value.trim();
+    const units = Number(value);
+    return value && Number.isSafeInteger(units) && units >= 1 && units <= 1000000
+        ? units
+        : null;
+}
+
+function updateUnitsPerPackUI() {
+    const unitsPerPack = getUnitsPerPack();
+    buyingPriceLabel.textContent = unitsPerPack === 12
+        ? 'Buying price per dozen (ETB)'
+        : unitsPerPack === null
+            ? 'Buying price per pack (ETB)'
+            : `Buying price per ${unitsPerPack}-unit pack (ETB)`;
+    buyingPriceInput.placeholder = unitsPerPack === 12 ? '0.00 / dozen' : '0.00 / pack';
+    buyingPriceHelp.textContent = unitsPerPack === null
+        ? 'Enter a whole number of units per pack'
+        : unitsPerPack === 12
+            ? 'Price for 1 dozen (12 items)'
+            : `Price for 1 pack of ${unitsPerPack} ${unitsPerPack === 1 ? 'item' : 'items'}`;
+    unitPackPresets.querySelectorAll('[data-units-per-pack]').forEach((button) => {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.unitsPerPack) === unitsPerPack));
+    });
+    updateOwnerUnitProfitPreview();
+}
+
+function resetUnitsPerPackControl() {
+    customUnitsPerPackControl.classList.add('hidden');
+    customUnitsPerPackToggle.setAttribute('aria-expanded', 'false');
+    customUnitsPerPackToggle.textContent = 'Custom';
+    unitsPerPackInput.disabled = true;
+    updateUnitsPerPackUI();
+}
+
 function updateOwnerUnitProfitPreview() {
     const buyingPriceValue = buyingPriceInput.value.trim();
     const sellingPriceValue = ownerSellingPriceInput.value.trim();
     const buyingPrice = Number(buyingPriceValue);
     const sellingPrice = Number(sellingPriceValue);
+    const unitsPerPack = getUnitsPerPack();
     const hasValidPrices = buyingPriceValue && sellingPriceValue &&
+        unitsPerPack !== null &&
         Number.isFinite(buyingPrice) && buyingPrice >= 0 &&
         Number.isFinite(sellingPrice) && sellingPrice >= 0;
 
     ownerUnitProfitPreview.classList.toggle('hidden', !hasValidPrices);
     if (hasValidPrices) {
-        const unitBuyingPrice = buyingPrice / 12;
+        const unitBuyingPrice = buyingPrice / unitsPerPack;
         ownerUnitProfitPreview.textContent =
-            `Buying / unit: ETB ${formatMoney(unitBuyingPrice)} · Est. profit / unit: ETB ${formatMoney(sellingPrice - unitBuyingPrice)}`;
+            `Buying / unit: ETB ${formatMoney(unitBuyingPrice)} (÷ ${unitsPerPack}) · Est. profit / unit: ETB ${formatMoney(sellingPrice - unitBuyingPrice)}`;
     } else {
         ownerUnitProfitPreview.textContent = '';
     }
@@ -411,6 +454,7 @@ function clearRoleData() {
     batchRowCount = 0;
     updateBatchInventory();
     itemForm.reset();
+    resetUnitsPerPackControl();
     sellerItemForm.reset();
     sellerRegistrationRows.replaceChildren();
     sellerRegistrationRowCount = 0;
@@ -645,6 +689,7 @@ function renderItems() {
             row.append(
                 makeCell(item.itemName),
                 makeCell(formatMoney(item.buyingPrice)),
+                makeCell(String(item.unitsPerPack || 12)),
                 makeCell(item.sellingPrice === undefined ? '—' : formatMoney(item.sellingPrice)),
                 makeCell(formatDate(item.purchaseDate))
             );
@@ -824,7 +869,7 @@ function renderCapitalSummary() {
     startingCapitalSummary.textContent = formatMoney(startingCapital);
     inventoryCostSummary.textContent = formatMoney(
         items.reduce((total, item) =>
-            total + Number(item.buyingPrice) / 12 * Number(item.quantity || 1), 0)
+            total + Number(item.buyingPrice) / Number(item.unitsPerPack || 12) * Number(item.quantity || 1), 0)
     );
     savedProfitSummary.textContent = formatMoney(
         calculations.reduce((total, calculation) => total + Number(calculation.netProfit), 0)
@@ -874,7 +919,7 @@ function addBatchItem(item) {
 
     const fields = [
         { name: 'itemName', label: 'Item name', type: 'text', value: item.itemName, readOnly: true },
-        { name: 'buyingPrice', label: 'Buying price per dozen (ETB)', type: 'number', value: formatMoney(item.buyingPrice), readOnly: true },
+        { name: 'buyingPrice', label: `Buying price per ${Number(item.unitsPerPack || 12) === 12 ? 'dozen' : `${item.unitsPerPack}-unit pack`} (ETB)`, type: 'number', value: formatMoney(item.buyingPrice), readOnly: true },
         { name: 'sellingPrice', label: 'Selling price per unit (ETB)', type: 'number', value: item.sellingPrice ?? '', placeholder: '0.00 / unit', required: true },
         { name: 'quantity', label: 'Quantity', type: 'number', value: item.quantity || 1, placeholder: '1', required: true },
         { name: 'expense', label: 'Additional expense (ETB per row)', type: 'number', value: '0', placeholder: '0.00', required: true }
@@ -1350,6 +1395,7 @@ itemForm.addEventListener('submit', async (event) => {
     const itemName = itemNameInput.value.trim();
     const buyingPriceValue = buyingPriceInput.value.trim();
     const buyingPrice = Number(buyingPriceValue);
+    const unitsPerPack = getUnitsPerPack();
     const sellingPriceValue = ownerSellingPriceInput.value.trim();
     const sellingPrice = Number(sellingPriceValue);
     const purchaseDate = purchaseDateInput.value;
@@ -1361,8 +1407,14 @@ itemForm.addEventListener('submit', async (event) => {
     }
 
     if (!buyingPriceValue || !Number.isFinite(buyingPrice) || buyingPrice < 0) {
-        setNotice('buyingPrice: Enter a valid non-negative price per dozen. Decimal prices are supported.', true);
+        setNotice('buyingPrice: Enter a valid non-negative price per pack. Decimal prices are supported.', true);
         buyingPriceInput.focus();
+        return;
+    }
+
+    if (unitsPerPack === null) {
+        setNotice('unitsPerPack: Enter a whole number between 1 and 1000000.', true);
+        unitsPerPackInput.focus();
         return;
     }
 
@@ -1391,13 +1443,14 @@ itemForm.addEventListener('submit', async (event) => {
                 role: 'owner',
                 itemName,
                 buyingPrice,
+                unitsPerPack,
                 sellingPrice,
                 purchaseDate
             })
         });
 
         itemForm.reset();
-        updateOwnerUnitProfitPreview();
+        resetUnitsPerPackControl();
         purchaseDateInput.value = localDateString();
         await loadItems();
         setNotice('Item registered successfully.');
@@ -1406,6 +1459,31 @@ itemForm.addEventListener('submit', async (event) => {
     }
 });
 
+unitPackPresets.addEventListener('click', (event) => {
+    const presetButton = event.target.closest('button[data-units-per-pack]');
+    if (!presetButton) {
+        if (event.target.closest('#customUnitsPerPackToggle')) {
+            const isExpanded = customUnitsPerPackToggle.getAttribute('aria-expanded') !== 'true';
+            customUnitsPerPackToggle.setAttribute('aria-expanded', String(isExpanded));
+            customUnitsPerPackControl.classList.toggle('hidden', !isExpanded);
+            customUnitsPerPackToggle.textContent = isExpanded ? 'Close custom' : 'Custom';
+            unitsPerPackInput.disabled = !isExpanded;
+            if (isExpanded) {
+                unitsPerPackInput.focus();
+            }
+        }
+        return;
+    }
+
+    unitsPerPackInput.value = presetButton.dataset.unitsPerPack;
+    customUnitsPerPackToggle.setAttribute('aria-expanded', 'false');
+    customUnitsPerPackToggle.textContent = 'Custom';
+    customUnitsPerPackControl.classList.add('hidden');
+    unitsPerPackInput.disabled = true;
+    updateUnitsPerPackUI();
+});
+
+unitsPerPackInput.addEventListener('input', updateUnitsPerPackUI);
 buyingPriceInput.addEventListener('input', updateOwnerUnitProfitPreview);
 ownerSellingPriceInput.addEventListener('input', updateOwnerUnitProfitPreview);
 
@@ -1627,6 +1705,7 @@ async function restoreSession() {
 }
 
 setAuthMode('login');
+updateUnitsPerPackUI();
 if (pendingResetToken !== null) {
     showResetPassword();
 } else {

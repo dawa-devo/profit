@@ -6,6 +6,14 @@ const calculationSchema = new mongoose.Schema({
     itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', required: true },
     itemName: { type: String, required: true },
     buyingPrice: { type: Number, required: true, min: 0 },
+    unitsPerPack: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 1000000,
+        validate: { validator: Number.isSafeInteger, message: 'Units per pack must be a whole number.' },
+        default: 12
+    },
     purchaseDate: { type: Date, required: true },
     sellingPrice: { type: Number, required: true, min: 0 },
     expense: { type: Number, required: true, min: 0 },

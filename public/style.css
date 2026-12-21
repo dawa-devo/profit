@@ -379,6 +379,40 @@ label {
     color: #66738a;
 }
 
+.pack-size-control {
+    min-width: 0;
+}
+
+.pack-size-label {
+    display: block;
+    margin-bottom: 7px;
+    color: #39465c;
+    font-size: 0.86rem;
+    font-weight: 650;
+}
+
+.unit-pack-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.unit-pack-presets .button {
+    min-height: 36px;
+    padding: 7px 10px;
+}
+
+.unit-pack-presets [aria-pressed="true"] {
+    border-color: #5279e8;
+    background: #edf3ff;
+    color: #315ed1;
+}
+
+.custom-units-per-pack {
+    max-width: 180px;
+    margin-top: 8px;
+}
+
 .unit-profit-preview {
     color: #315ed1;
     font-weight: 700;

@@ -850,6 +850,22 @@ function parseAmount(value) {
     return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+function parseUnitsPerPack(value) {
+    if (value === undefined || value === null || value === '') {
+        return 12;
+    }
+
+    const unitsPerPack = parseAmount(value);
+    return unitsPerPack !== null && Number.isSafeInteger(unitsPerPack) &&
+        unitsPerPack <= 1000000
+        ? unitsPerPack
+        : null;
+}
+
+function getItemUnitsPerPack(item) {
+    return parseUnitsPerPack(item && item.unitsPerPack) || 12;
+}
+
 function parseWorkspaceRole(value) {
     if (value === undefined || value === null || value === '') {
         return 'owner';
@@ -948,6 +964,7 @@ app.post('/api/items', async (req, res) => {
     const { itemName, buyingPrice, sellingPrice, purchaseDate } = body;
     const role = parseWorkspaceRole(body.role);
     const parsedBuyingPrice = parseAmount(buyingPrice);
+    const unitsPerPack = parseUnitsPerPack(body.unitsPerPack);
     const hasSellingPrice = sellingPrice !== undefined && sellingPrice !== null && sellingPrice !== '';
     const parsedSellingPrice = hasSellingPrice ? parseAmount(sellingPrice) : null;
     const quantity = body.quantity === undefined || body.quantity === null || body.quantity === ''
@@ -968,7 +985,12 @@ app.post('/api/items', async (req, res) => {
     }
 
     if (parsedBuyingPrice === null) {
-        validationErrors.buyingPrice = 'Enter a non-negative price per dozen. Decimal prices are supported.';
+        const priceUnit = role === 'seller' ? 'item' : 'pack';
+        validationErrors.buyingPrice = `Enter a non-negative price per ${priceUnit}. Decimal prices are supported.`;
+    }
+
+    if (unitsPerPack === null || unitsPerPack < 1) {
+        validationErrors.unitsPerPack = 'Enter a whole number between 1 and 1000000.';
     }
 
     if (hasSellingPrice && parsedSellingPrice === null) {
@@ -999,6 +1021,7 @@ app.post('/api/items', async (req, res) => {
             role,
             itemName: trimmedItemName,
             buyingPrice: parsedBuyingPrice,
+            unitsPerPack,
             ...(hasSellingPrice ? { sellingPrice: parsedSellingPrice } : {}),
             quantity,
             purchaseDate: parsedPurchaseDate
@@ -1135,7 +1158,8 @@ app.post('/api/calculations', async (req, res) => {
             return res.status(404).json({ message: 'The selected item no longer exists.' });
         }
 
-        const unitBuyingPrice = role === 'owner' ? item.buyingPrice / 12 : item.buyingPrice;
+        const unitsPerPack = getItemUnitsPerPack(item);
+        const unitBuyingPrice = role === 'owner' ? item.buyingPrice / unitsPerPack : item.buyingPrice;
         const netProfit = parsedSellingPrice - (unitBuyingPrice + parsedExpense);
         if (!Number.isFinite(netProfit)) {
             return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
@@ -1147,6 +1171,7 @@ app.post('/api/calculations', async (req, res) => {
             itemId: item._id,
             itemName: item.itemName,
             buyingPrice: unitBuyingPrice,
+            unitsPerPack,
             purchaseDate: item.purchaseDate,
             sellingPrice: parsedSellingPrice,
             expense: parsedExpense,
@@ -1182,6 +1207,9 @@ app.post('/api/calculations/batch', async (req, res) => {
             : null;
         const itemName = entry && typeof entry.itemName === 'string' ? entry.itemName.trim() : '';
         const buyingPrice = itemId === null ? parseAmount(entry && entry.buyingPrice) : null;
+        const unitsPerPack = itemId === null
+            ? parseUnitsPerPack(entry && entry.unitsPerPack)
+            : 12;
         const sellingPrice = parseAmount(entry && entry.sellingPrice);
         const expense = !entry || entry.expense === undefined || entry.expense === null ||
             entry.expense === '' ? 0 : parseAmount(entry.expense);
@@ -1191,6 +1219,7 @@ app.post('/api/calculations/batch', async (req, res) => {
         const validLegacyItem = itemId !== null ||
             (itemName && itemName.length <= 120 && buyingPrice !== null);
         if (!validItemId || !validLegacyItem || sellingPrice === null || expense === null ||
+            unitsPerPack === null || unitsPerPack < 1 ||
             quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000) {
             return res.status(400).json({
                 message: `Provide a valid item and enter valid selling price, quantity, and expense values for item ${index + 1}.`
@@ -1200,6 +1229,7 @@ app.post('/api/calculations/batch', async (req, res) => {
             itemId,
             itemName,
             buyingPrice,
+            unitsPerPack,
             sellingPrice,
             quantity,
             expense
@@ -1215,7 +1245,7 @@ app.post('/api/calculations/batch', async (req, res) => {
                 _id: { $in: registeredItemIds },
                 userId: req.userId,
                 ...workspaceRoleFilter(role)
-            }).select('_id itemName buyingPrice')
+            }).select('_id itemName buyingPrice unitsPerPack')
             : [];
         const registeredItemsById = new Map(
             registeredItems.map((item) => [item._id.toString(), item])
@@ -1236,17 +1266,18 @@ app.post('/api/calculations/batch', async (req, res) => {
                 itemId: registeredItem._id,
                 itemName: registeredItem.itemName,
                 buyingPrice: registeredItem.buyingPrice,
+                unitsPerPack: getItemUnitsPerPack(registeredItem),
                 sellingPrice: entry.sellingPrice,
                 quantity: entry.quantity,
                 expense: entry.expense
             });
         }
 
-        const unitBuyingPrice = (buyingPrice) =>
-            role === 'owner' ? buyingPrice / 12 : buyingPrice;
+        const unitBuyingPrice = (entry) =>
+            role === 'owner' ? entry.buyingPrice / entry.unitsPerPack : entry.buyingPrice;
         const totals = resolvedEntries.reduce((result, entry) => ({
             totalBuyingCost: result.totalBuyingCost +
-                unitBuyingPrice(entry.buyingPrice) * entry.quantity,
+                unitBuyingPrice(entry) * entry.quantity,
             totalSellingRevenue: result.totalSellingRevenue + entry.sellingPrice * entry.quantity,
             totalExpense: result.totalExpense + entry.expense
         }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
@@ -1264,7 +1295,7 @@ app.post('/api/calculations/batch', async (req, res) => {
             items: resolvedEntries.map(({ itemId, ...entry }) => ({
                 ...(itemId ? { itemId } : {}),
                 ...entry,
-                buyingPrice: unitBuyingPrice(entry.buyingPrice)
+                buyingPrice: unitBuyingPrice(entry)
             })),
             ...totals,
             totalCost,

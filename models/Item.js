@@ -5,6 +5,14 @@ const itemSchema = new mongoose.Schema({
     role: { type: String, enum: ['owner', 'seller'], default: 'owner', index: true },
     itemName: { type: String, required: true, trim: true },
     buyingPrice: { type: Number, required: true, min: 0 },
+    unitsPerPack: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 1000000,
+        validate: { validator: Number.isSafeInteger, message: 'Units per pack must be a whole number.' },
+        default: 12
+    },
     sellingPrice: { type: Number, min: 0 },
     quantity: {
         type: Number,

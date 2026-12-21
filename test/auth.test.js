@@ -40,6 +40,8 @@ let savedCalculationFilter;
 let savedSummaryFilter;
 let allowItemLookup = true;
 let savedStartingCapital = 0;
+let registeredItemUnitsPerPack = 12;
+let secondRegisteredItemUnitsPerPack = 12;
 
 function getDistinctUserIds(records, field, filter) {
     const matchesRole = (record) => {
@@ -226,7 +228,10 @@ before(async () => {
                         _id: id,
                         userId,
                         itemName: String(id) === secondItemId ? 'Second registered item' : 'Registered item',
-                        buyingPrice: String(id) === secondItemId ? 7 : 4
+                        buyingPrice: String(id) === secondItemId ? 7 : 4,
+                        unitsPerPack: String(id) === secondItemId
+                            ? secondRegisteredItemUnitsPerPack
+                            : registeredItemUnitsPerPack
                     }))
                     : []
             };
@@ -252,6 +257,7 @@ before(async () => {
                 userId,
                 itemName: 'Test item',
                 buyingPrice: 4,
+                unitsPerPack: registeredItemUnitsPerPack,
                 purchaseDate: new Date('2026-01-01T00:00:00.000Z')
             }
             : null;
@@ -614,6 +620,7 @@ test('items and calculations require a token and scope queries to its user', asy
     assert.equal(String(savedCreatedItem.userId), userId);
     assert.equal(savedCreatedItem.role, 'owner');
     assert.equal(savedCreatedItem.buyingPrice, 4);
+    assert.equal(savedCreatedItem.unitsPerPack, 12);
 
     const itemsResponse = await fetch(`${baseUrl}/api/items`, { headers });
     assert.equal(itemsResponse.status, 200);
@@ -640,7 +647,22 @@ test('items and calculations require a token and scope queries to its user', asy
     assert.equal(String(savedCreatedCalculation.userId), userId);
     assert.equal(savedCreatedCalculation.role, 'owner');
     assert.equal(savedCreatedCalculation.buyingPrice, 4 / 12);
+    assert.equal(savedCreatedCalculation.unitsPerPack, 12);
     assert.equal(savedCreatedCalculation.netProfit, 10 - 4 / 12);
+
+    for (const unitsPerPack of [6, 10, 24]) {
+        registeredItemUnitsPerPack = unitsPerPack;
+        const customPackCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ itemId, sellingPrice: 10, expense: 0 })
+        });
+        assert.equal(customPackCalculationResponse.status, 201);
+        assert.equal(savedCreatedCalculation.buyingPrice, 4 / unitsPerPack);
+        assert.equal(savedCreatedCalculation.unitsPerPack, unitsPerPack);
+        assert.equal(savedCreatedCalculation.netProfit, 10 - 4 / unitsPerPack);
+    }
+    registeredItemUnitsPerPack = 12;
 
     allowItemLookup = false;
     const foreignItemCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
@@ -651,6 +673,31 @@ test('items and calculations require a token and scope queries to its user', asy
     allowItemLookup = true;
     assert.equal(foreignItemCalculationResponse.status, 404);
     assert.equal(String(savedItemFilter.userId), userId);
+
+    const customPackItemResponse = await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            itemName: 'Custom pack item',
+            buyingPrice: 48,
+            unitsPerPack: 24,
+            purchaseDate: '2026-01-02'
+        })
+    });
+    assert.equal(customPackItemResponse.status, 201);
+    assert.equal(savedCreatedItem.unitsPerPack, 24);
+
+    const invalidPackSizeResponse = await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            itemName: 'Invalid pack item',
+            buyingPrice: 48,
+            unitsPerPack: 2.5,
+            purchaseDate: '2026-01-02'
+        })
+    });
+    assert.equal(invalidPackSizeResponse.status, 400);
 
     const sellerItemResponse = await fetch(`${baseUrl}/api/items`, {
         method: 'POST',
@@ -665,6 +712,7 @@ test('items and calculations require a token and scope queries to its user', asy
     });
     assert.equal(sellerItemResponse.status, 201);
     assert.equal(savedCreatedItem.role, 'seller');
+    assert.equal(savedCreatedItem.unitsPerPack, 12);
 
     const sellerBulkResponse = await fetch(`${baseUrl}/api/items/batch`, {
         method: 'POST',
@@ -805,6 +853,7 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(savedSummary.startingCapital, 1000);
     assert.equal(savedSummary.endingCapital, 1000 + 235 - 150 / 12 - 5);
     assert.equal(savedSummary.items[0].buyingPrice, 100 / 12);
+    assert.equal(savedSummary.items[0].unitsPerPack, 12);
 
     const expandedBatchResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
         method: 'POST',
@@ -845,11 +894,54 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.deepEqual(savedItemFilter._id.$in, [itemId]);
     assert.equal(registeredSummary.items[0].itemName, 'Registered item');
     assert.equal(registeredSummary.items[0].buyingPrice, 4 / 12);
+    assert.equal(registeredSummary.items[0].unitsPerPack, 12);
     assert.equal(registeredSummary.items[0].quantity, 3);
     assert.equal(registeredSummary.totalBuyingCost, 4 / 12 * 3);
     assert.equal(registeredSummary.totalSellingRevenue, 30);
     assert.equal(registeredSummary.totalExpense, 2);
     assert.equal(registeredSummary.netProfit, 30 - 4 / 12 * 3 - 2);
+
+    for (const unitsPerPack of [6, 10, 24]) {
+        registeredItemUnitsPerPack = unitsPerPack;
+        const customPackBatchResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                items: [{ itemId, sellingPrice: 20, quantity: 3 }]
+            })
+        });
+        const customPackBatchSummary = await customPackBatchResponse.json();
+        assert.equal(customPackBatchResponse.status, 201);
+        assert.equal(customPackBatchSummary.items[0].unitsPerPack, unitsPerPack);
+        assert.equal(customPackBatchSummary.items[0].buyingPrice, 4 / unitsPerPack);
+        assert.equal(customPackBatchSummary.totalBuyingCost, 4 / unitsPerPack * 3);
+        assert.equal(customPackBatchSummary.netProfit, 60 - 4 / unitsPerPack * 3);
+    }
+    registeredItemUnitsPerPack = 12;
+    secondRegisteredItemUnitsPerPack = 12;
+
+    registeredItemUnitsPerPack = 6;
+    secondRegisteredItemUnitsPerPack = 24;
+    const mixedPackBatchResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            items: [
+                { itemId, sellingPrice: 10, quantity: 2 },
+                { itemId: secondItemId, sellingPrice: 20, quantity: 3 }
+            ]
+        })
+    });
+    const mixedPackSummary = await mixedPackBatchResponse.json();
+    const mixedPackBuyingCost = 4 / 6 * 2 + 7 / 24 * 3;
+    assert.equal(mixedPackBatchResponse.status, 201);
+    assert.equal(mixedPackSummary.items[0].unitsPerPack, 6);
+    assert.equal(mixedPackSummary.items[1].unitsPerPack, 24);
+    assert.equal(mixedPackSummary.totalBuyingCost, mixedPackBuyingCost);
+    assert.equal(mixedPackSummary.netProfit, 80 - mixedPackBuyingCost);
+
+    registeredItemUnitsPerPack = 12;
+    secondRegisteredItemUnitsPerPack = 12;
 
     const sellerBulkRegistrationResponse = await fetch(`${baseUrl}/api/items/batch`, {
         method: 'POST',
