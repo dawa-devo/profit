@@ -26,7 +26,10 @@ const calculationSummarySchema = new mongoose.Schema({
     totalBuyingCost: { type: Number, required: true, min: 0 },
     totalSellingRevenue: { type: Number, required: true, min: 0 },
     totalExpense: { type: Number, required: true, min: 0 },
+    totalCost: { type: Number, min: 0 },
     netProfit: { type: Number, required: true },
+    startingCapital: { type: Number, min: 0 },
+    endingCapital: { type: Number },
     calculatedAt: { type: Date, default: Date.now }
 });
 

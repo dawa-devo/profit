@@ -196,6 +196,15 @@ h1 {
     background: #fbfcfe;
 }
 
+.batch-item-row.batch-item-excluded {
+    border-style: dashed;
+    background: #f3f5f8;
+}
+
+.batch-item-excluded input {
+    color: #66738a;
+}
+
 .batch-item-row .form-group {
     min-width: 0;
     margin-bottom: 0;
@@ -217,13 +226,26 @@ h1 {
 
 .batch-actions {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     margin-top: 12px;
 }
 
-.batch-actions .button-outline {
-    min-width: 116px;
+.batch-actions .button {
+    width: 100%;
+}
+
+.batch-starting-capital {
+    max-width: 360px;
+    margin: 16px 0 0;
+}
+
+.batch-starting-capital small {
+    display: block;
+    margin-top: 6px;
+    color: #66738a;
+    font-size: 0.76rem;
+    line-height: 1.4;
 }
 
 .batch-result {
@@ -301,7 +323,7 @@ h1 {
 
 .batch-totals {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     margin-top: 16px;
     text-align: left;
@@ -325,20 +347,6 @@ h1 {
     margin-top: 5px;
     overflow-wrap: anywhere;
     font-size: 0.9rem;
-}
-
-.quick-calculation {
-    margin-top: 18px;
-    border-top: 1px solid #e6ebf2;
-}
-
-.quick-calculation summary {
-    min-height: 44px;
-    padding: 12px 0 8px;
-    color: #39465c;
-    font-size: 0.86rem;
-    font-weight: 700;
-    cursor: pointer;
 }
 
 h2 {

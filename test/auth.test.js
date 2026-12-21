@@ -776,10 +776,17 @@ test('batch calculations validate entries, total values, and save per user', asy
     });
     assert.equal(invalidResponse.status, 400);
 
+    const invalidStartingCapitalResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ items: entries, startingCapital: -1 })
+    });
+    assert.equal(invalidStartingCapitalResponse.status, 400);
+
     const saveResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ items: entries })
+        body: JSON.stringify({ items: entries, startingCapital: 1000 })
     });
     const savedSummary = await saveResponse.json();
     assert.equal(saveResponse.status, 201);
@@ -788,7 +795,29 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(savedSummary.totalBuyingCost, 150);
     assert.equal(savedSummary.totalSellingRevenue, 235);
     assert.equal(savedSummary.totalExpense, 5);
+    assert.equal(savedSummary.totalCost, 155);
     assert.equal(savedSummary.netProfit, 80);
+    assert.equal(savedSummary.startingCapital, 1000);
+    assert.equal(savedSummary.endingCapital, 1080);
+
+    const expandedBatchResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            startingCapital: 200,
+            items: Array.from({ length: 101 }, (_, index) => ({
+                itemName: `Batch item ${index + 1}`,
+                buyingPrice: 1,
+                sellingPrice: 2
+            }))
+        })
+    });
+    const expandedBatchSummary = await expandedBatchResponse.json();
+    assert.equal(expandedBatchResponse.status, 201);
+    assert.equal(expandedBatchSummary.items.length, 101);
+    assert.equal(expandedBatchSummary.totalCost, 101);
+    assert.equal(expandedBatchSummary.netProfit, 101);
+    assert.equal(expandedBatchSummary.endingCapital, 301);
 
     const registeredItemResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
         method: 'POST',
@@ -867,6 +896,7 @@ test('batch calculations validate entries, total values, and save per user', asy
     const history = await historyResponse.json();
     assert.equal(historyResponse.status, 200);
     assert.ok(history.some((entry) => Array.isArray(entry.items) && entry.netProfit === 80));
+    assert.ok(history.some((entry) => entry.startingCapital === 1000 && entry.endingCapital === 1080));
     assert.equal(String(savedSummaryFilter.userId), userId);
 });
 

@@ -1164,8 +1164,14 @@ app.post('/api/calculations/batch', async (req, res) => {
     if (!role) {
         return res.status(400).json({ message: 'Choose either the owner or seller workspace.' });
     }
-    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
-        return res.status(400).json({ message: 'Provide between 1 and 100 items to calculate.' });
+    const hasStartingCapital = body.startingCapital !== undefined &&
+        body.startingCapital !== null && body.startingCapital !== '';
+    const startingCapital = hasStartingCapital ? parseAmount(body.startingCapital) : null;
+    if (hasStartingCapital && (role !== 'owner' || startingCapital === null)) {
+        return res.status(400).json({ message: 'Enter a valid non-negative starting capital for the owner batch.' });
+    }
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+        return res.status(400).json({ message: 'Provide at least one item to calculate.' });
     }
 
     const entries = [];
@@ -1186,7 +1192,7 @@ app.post('/api/calculations/batch', async (req, res) => {
         if (!validItemId || !validLegacyItem || sellingPrice === null || expense === null ||
             quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000) {
             return res.status(400).json({
-                message: `Select a registered item and enter valid selling price, quantity, and expense values for item ${index + 1}.`
+                message: `Provide a valid item and enter valid selling price, quantity, and expense values for item ${index + 1}.`
             });
         }
         entries.push({
@@ -1241,7 +1247,10 @@ app.post('/api/calculations/batch', async (req, res) => {
             totalExpense: result.totalExpense + entry.expense
         }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
         const netProfit = totals.totalSellingRevenue - totals.totalBuyingCost - totals.totalExpense;
-        if (![...Object.values(totals), netProfit].every(Number.isFinite)) {
+        const totalCost = totals.totalBuyingCost + totals.totalExpense;
+        const endingCapital = hasStartingCapital ? startingCapital + netProfit : undefined;
+        if (![...Object.values(totals), totalCost, netProfit].every(Number.isFinite) ||
+            (hasStartingCapital && !Number.isFinite(endingCapital))) {
             return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
         }
 
@@ -1253,7 +1262,9 @@ app.post('/api/calculations/batch', async (req, res) => {
                 ...entry
             })),
             ...totals,
-            netProfit
+            totalCost,
+            netProfit,
+            ...(hasStartingCapital ? { startingCapital, endingCapital } : {})
         });
         return res.status(201).json(calculationSummary);
     } catch (error) {

@@ -339,7 +339,7 @@
 
           <div id="batchEmptyInventory" class="batch-empty-inventory hidden">
             <p>No registered items are available for a batch yet.</p>
-            <p>Register inventory items first, then select them here to calculate their profit or loss.</p>
+            <p>Register inventory items first to calculate them together.</p>
             <button type="button" id="registerFromBatch" class="button button-outline">
               Go to Item Registration
             </button>
@@ -347,9 +347,14 @@
 
           <form id="batchForm" class="hidden">
             <div id="batchItems" class="batch-items"></div>
+            <div class="form-group batch-starting-capital">
+              <label for="batchStartingCapitalInput">Starting capital (ETB)</label>
+              <input type="number" id="batchStartingCapitalInput" name="startingCapital" min="0" step="0.01"
+                placeholder="Enter your starting capital" aria-describedby="batchStartingCapitalHelp" required>
+              <small id="batchStartingCapitalHelp">Used for this batch only; changing it here won't update your saved starting capital.</small>
+            </div>
             <div class="batch-actions">
-              <button type="button" id="addBatchItem" class="button button-outline">+ Add Item</button>
-              <button type="submit" class="button button-primary">Calculate All / Calculate Total</button>
+              <button type="submit" class="button button-primary">Calculate All / Save to History</button>
             </div>
           </form>
 
@@ -361,6 +366,7 @@
               <div><span>Total buying cost</span><strong><span id="batchBuyingTotal">0.00</span> ETB</strong></div>
               <div><span>Total selling revenue</span><strong><span id="batchSellingTotal">0.00</span> ETB</strong></div>
               <div><span>Total expenses</span><strong><span id="batchExpenseTotal">0.00</span> ETB</strong></div>
+              <div><span>Total cost</span><strong><span id="batchTotalCost">0.00</span> ETB</strong></div>
             </div>
             <div class="batch-capital-comparison" aria-label="Starting capital comparison">
               <div>
@@ -368,53 +374,16 @@
                 <strong><span id="batchStartingCapital">0.00</span> ETB</strong>
               </div>
               <div>
-                <span>Capital after buying cost</span>
-                <strong><span id="batchCapitalAfterCost">0.00</span> ETB</strong>
-                <small id="batchCapitalCostStatus"></small>
+                <span>Ending capital / balance</span>
+                <strong><span id="batchEndingCapital">0.00</span> ETB</strong>
               </div>
               <div>
-                <span>Projected capital after batch</span>
-                <strong><span id="batchProjectedCapital">0.00</span> ETB</strong>
+                <span>Capital change (profit / loss)</span>
+                <strong><span id="batchCapitalChange">0.00</span> ETB</strong>
               </div>
             </div>
-            <button type="button" id="saveBatchCalculation" class="button button-secondary" disabled>
-              Save summary to history
-            </button>
+            <p class="result-formula">Net profit / loss = total selling revenue − total buying cost − total expenses. Ending capital = starting capital + net profit / loss.</p>
           </div>
-
-          <details id="quickCalculation" class="quick-calculation hidden">
-            <summary>Calculate one registered item</summary>
-            <form id="calculationForm">
-              <div class="form-group">
-                <label for="calculationItem">Registered item</label>
-                <select id="calculationItem" name="itemId" required>
-                  <option value="">Choose an item</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="calculationBuyingPrice">Buying price (ETB)</label>
-                <input type="text" id="calculationBuyingPrice" placeholder="Select an item" readonly>
-              </div>
-              <div class="form-group">
-                <label for="sellingPrice">Selling price (ETB)</label>
-                <input type="number" id="sellingPrice" name="sellingPrice" min="0" step="0.01" placeholder="0.00" required>
-              </div>
-              <div class="form-group">
-                <label for="expense">Additional expense (ETB)</label>
-                <input type="number" id="expense" name="expense" min="0" step="0.01" value="0" required>
-              </div>
-              <button type="submit" class="button button-primary">Calculate</button>
-            </form>
-
-            <div id="resultBox" class="result-box hidden" aria-live="polite">
-              <p id="resultLabel" class="result-label"></p>
-              <p class="result-amount"><span id="netProfit">0.00</span><span class="currency">ETB</span></p>
-              <p id="resultFormula" class="result-formula"></p>
-              <button type="button" id="saveCalculation" class="button button-secondary" disabled>
-                Save this calculation
-              </button>
-            </div>
-          </details>
         </section>
       </div>
 
@@ -435,6 +404,7 @@
                 <th scope="col">Selling revenue</th>
                 <th scope="col">Expense</th>
                 <th scope="col">Net profit / loss</th>
+                <th scope="col">Starting → ending capital</th>
                 <th scope="col">Calculated</th>
               </tr>
             </thead>
