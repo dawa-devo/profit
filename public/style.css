@@ -359,6 +359,23 @@ label {
     font-weight: 650;
 }
 
+.price-helper-text,
+.unit-profit-preview {
+    margin: 6px 0 0;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.price-helper-text {
+    color: #66738a;
+}
+
+.unit-profit-preview {
+    color: #315ed1;
+    font-weight: 700;
+}
+
 input,
 select {
     width: 100%;

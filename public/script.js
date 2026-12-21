@@ -94,6 +94,7 @@ const calculationForm = document.getElementById('calculationForm');
 const itemNameInput = document.getElementById('itemName');
 const buyingPriceInput = document.getElementById('buyingPrice');
 const ownerSellingPriceInput = document.getElementById('ownerSellingPrice');
+const ownerUnitProfitPreview = document.getElementById('ownerUnitProfitPreview');
 const purchaseDateInput = document.getElementById('purchaseDate');
 const calculationItemSelect = document.getElementById('calculationItem');
 const calculationBuyingPriceInput = document.getElementById('calculationBuyingPrice');
@@ -150,6 +151,24 @@ let sellerRegistrationRowCount = 0;
 
 function formatMoney(value) {
     return Number(value).toFixed(2);
+}
+
+function updateOwnerUnitProfitPreview() {
+    const buyingPriceValue = buyingPriceInput.value.trim();
+    const sellingPriceValue = ownerSellingPriceInput.value.trim();
+    const buyingPrice = Number(buyingPriceValue);
+    const sellingPrice = Number(sellingPriceValue);
+    const hasValidPrices = buyingPriceValue && sellingPriceValue &&
+        Number.isFinite(buyingPrice) && buyingPrice >= 0 &&
+        Number.isFinite(sellingPrice) && sellingPrice >= 0;
+
+    ownerUnitProfitPreview.classList.toggle('hidden', !hasValidPrices);
+    if (hasValidPrices) {
+        ownerUnitProfitPreview.textContent =
+            `Est. profit / unit: ETB ${formatMoney(sellingPrice - buyingPrice)}`;
+    } else {
+        ownerUnitProfitPreview.textContent = '';
+    }
 }
 
 function formatDate(value) {
@@ -1477,6 +1496,7 @@ itemForm.addEventListener('submit', async (event) => {
         });
 
         itemForm.reset();
+        updateOwnerUnitProfitPreview();
         purchaseDateInput.value = localDateString();
         await loadItems(savedItem._id);
         setNotice('Item registered successfully.');
@@ -1484,6 +1504,9 @@ itemForm.addEventListener('submit', async (event) => {
         setNotice(error.message, true);
     }
 });
+
+buyingPriceInput.addEventListener('input', updateOwnerUnitProfitPreview);
+ownerSellingPriceInput.addEventListener('input', updateOwnerUnitProfitPreview);
 
 addSellerItemRowButton.addEventListener('click', () => {
     const row = addSellerRegistrationRow();
