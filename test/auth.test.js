@@ -613,6 +613,7 @@ test('items and calculations require a token and scope queries to its user', asy
     assert.equal(createItemResponse.status, 201);
     assert.equal(String(savedCreatedItem.userId), userId);
     assert.equal(savedCreatedItem.role, 'owner');
+    assert.equal(savedCreatedItem.buyingPrice, 4);
 
     const itemsResponse = await fetch(`${baseUrl}/api/items`, { headers });
     assert.equal(itemsResponse.status, 200);
@@ -638,6 +639,8 @@ test('items and calculations require a token and scope queries to its user', asy
     assert.equal(String(savedItemFilter.userId), userId);
     assert.equal(String(savedCreatedCalculation.userId), userId);
     assert.equal(savedCreatedCalculation.role, 'owner');
+    assert.equal(savedCreatedCalculation.buyingPrice, 4 / 12);
+    assert.equal(savedCreatedCalculation.netProfit, 10 - 4 / 12);
 
     allowItemLookup = false;
     const foreignItemCalculationResponse = await fetch(`${baseUrl}/api/calculations`, {
@@ -706,6 +709,8 @@ test('items and calculations require a token and scope queries to its user', asy
     });
     assert.equal(sellerCalculationResponse.status, 201);
     assert.equal(savedCreatedCalculation.role, 'seller');
+    assert.equal(savedCreatedCalculation.buyingPrice, 4);
+    assert.equal(savedCreatedCalculation.netProfit, 7);
     assert.equal(savedItemFilter.role, 'seller');
 
     const sellerHistoryResponse = await fetch(`${baseUrl}/api/calculations?role=seller`, { headers });
@@ -792,13 +797,14 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(saveResponse.status, 201);
     assert.equal(String(savedSummary.userId), userId);
     assert.equal(savedSummary.role, 'owner');
-    assert.equal(savedSummary.totalBuyingCost, 150);
+    assert.equal(savedSummary.totalBuyingCost, 150 / 12);
     assert.equal(savedSummary.totalSellingRevenue, 235);
     assert.equal(savedSummary.totalExpense, 5);
-    assert.equal(savedSummary.totalCost, 155);
-    assert.equal(savedSummary.netProfit, 80);
+    assert.equal(savedSummary.totalCost, 150 / 12 + 5);
+    assert.equal(savedSummary.netProfit, 235 - 150 / 12 - 5);
     assert.equal(savedSummary.startingCapital, 1000);
-    assert.equal(savedSummary.endingCapital, 1080);
+    assert.equal(savedSummary.endingCapital, 1000 + 235 - 150 / 12 - 5);
+    assert.equal(savedSummary.items[0].buyingPrice, 100 / 12);
 
     const expandedBatchResponse = await fetch(`${baseUrl}/api/calculations/batch`, {
         method: 'POST',
@@ -807,7 +813,7 @@ test('batch calculations validate entries, total values, and save per user', asy
             startingCapital: 200,
             items: Array.from({ length: 101 }, (_, index) => ({
                 itemName: `Batch item ${index + 1}`,
-                buyingPrice: 1,
+                buyingPrice: 12,
                 sellingPrice: 2
             }))
         })
@@ -838,12 +844,12 @@ test('batch calculations validate entries, total values, and save per user', asy
     assert.equal(String(savedItemFilter.userId), userId);
     assert.deepEqual(savedItemFilter._id.$in, [itemId]);
     assert.equal(registeredSummary.items[0].itemName, 'Registered item');
-    assert.equal(registeredSummary.items[0].buyingPrice, 4);
+    assert.equal(registeredSummary.items[0].buyingPrice, 4 / 12);
     assert.equal(registeredSummary.items[0].quantity, 3);
-    assert.equal(registeredSummary.totalBuyingCost, 12);
+    assert.equal(registeredSummary.totalBuyingCost, 4 / 12 * 3);
     assert.equal(registeredSummary.totalSellingRevenue, 30);
     assert.equal(registeredSummary.totalExpense, 2);
-    assert.equal(registeredSummary.netProfit, 16);
+    assert.equal(registeredSummary.netProfit, 30 - 4 / 12 * 3 - 2);
 
     const sellerBulkRegistrationResponse = await fetch(`${baseUrl}/api/items/batch`, {
         method: 'POST',
@@ -895,8 +901,10 @@ test('batch calculations validate entries, total values, and save per user', asy
     });
     const history = await historyResponse.json();
     assert.equal(historyResponse.status, 200);
-    assert.ok(history.some((entry) => Array.isArray(entry.items) && entry.netProfit === 80));
-    assert.ok(history.some((entry) => entry.startingCapital === 1000 && entry.endingCapital === 1080));
+    assert.ok(history.some((entry) =>
+        Array.isArray(entry.items) && entry.netProfit === 235 - 150 / 12 - 5));
+    assert.ok(history.some((entry) =>
+        entry.startingCapital === 1000 && entry.endingCapital === 1000 + 235 - 150 / 12 - 5));
     assert.equal(String(savedSummaryFilter.userId), userId);
 });
 

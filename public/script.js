@@ -151,8 +151,9 @@ function updateOwnerUnitProfitPreview() {
 
     ownerUnitProfitPreview.classList.toggle('hidden', !hasValidPrices);
     if (hasValidPrices) {
+        const unitBuyingPrice = buyingPrice / 12;
         ownerUnitProfitPreview.textContent =
-            `Est. profit / unit: ETB ${formatMoney(sellingPrice - buyingPrice)}`;
+            `Buying / unit: ETB ${formatMoney(unitBuyingPrice)} · Est. profit / unit: ETB ${formatMoney(sellingPrice - unitBuyingPrice)}`;
     } else {
         ownerUnitProfitPreview.textContent = '';
     }
@@ -822,7 +823,8 @@ function renderCalculations(calculationEntries) {
 function renderCapitalSummary() {
     startingCapitalSummary.textContent = formatMoney(startingCapital);
     inventoryCostSummary.textContent = formatMoney(
-        items.reduce((total, item) => total + Number(item.buyingPrice), 0)
+        items.reduce((total, item) =>
+            total + Number(item.buyingPrice) / 12 * Number(item.quantity || 1), 0)
     );
     savedProfitSummary.textContent = formatMoney(
         calculations.reduce((total, calculation) => total + Number(calculation.netProfit), 0)
@@ -872,7 +874,7 @@ function addBatchItem(item) {
 
     const fields = [
         { name: 'itemName', label: 'Item name', type: 'text', value: item.itemName, readOnly: true },
-        { name: 'buyingPrice', label: 'Buying price per unit (ETB)', type: 'number', value: formatMoney(item.buyingPrice), readOnly: true },
+        { name: 'buyingPrice', label: 'Buying price per dozen (ETB)', type: 'number', value: formatMoney(item.buyingPrice), readOnly: true },
         { name: 'sellingPrice', label: 'Selling price per unit (ETB)', type: 'number', value: item.sellingPrice ?? '', placeholder: '0.00 / unit', required: true },
         { name: 'quantity', label: 'Quantity', type: 'number', value: item.quantity || 1, placeholder: '1', required: true },
         { name: 'expense', label: 'Additional expense (ETB per row)', type: 'number', value: '0', placeholder: '0.00', required: true }
@@ -1359,7 +1361,7 @@ itemForm.addEventListener('submit', async (event) => {
     }
 
     if (!buyingPriceValue || !Number.isFinite(buyingPrice) || buyingPrice < 0) {
-        setNotice('buyingPrice: Enter a valid non-negative number. Decimal prices are supported.', true);
+        setNotice('buyingPrice: Enter a valid non-negative price per dozen. Decimal prices are supported.', true);
         buyingPriceInput.focus();
         return;
     }

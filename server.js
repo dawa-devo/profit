@@ -968,7 +968,7 @@ app.post('/api/items', async (req, res) => {
     }
 
     if (parsedBuyingPrice === null) {
-        validationErrors.buyingPrice = 'Enter a non-negative number. Decimal prices are supported.';
+        validationErrors.buyingPrice = 'Enter a non-negative price per dozen. Decimal prices are supported.';
     }
 
     if (hasSellingPrice && parsedSellingPrice === null) {
@@ -1135,7 +1135,8 @@ app.post('/api/calculations', async (req, res) => {
             return res.status(404).json({ message: 'The selected item no longer exists.' });
         }
 
-        const netProfit = parsedSellingPrice - (item.buyingPrice + parsedExpense);
+        const unitBuyingPrice = role === 'owner' ? item.buyingPrice / 12 : item.buyingPrice;
+        const netProfit = parsedSellingPrice - (unitBuyingPrice + parsedExpense);
         if (!Number.isFinite(netProfit)) {
             return res.status(400).json({ message: 'The supplied amounts are too large to calculate.' });
         }
@@ -1145,7 +1146,7 @@ app.post('/api/calculations', async (req, res) => {
             role,
             itemId: item._id,
             itemName: item.itemName,
-            buyingPrice: item.buyingPrice,
+            buyingPrice: unitBuyingPrice,
             purchaseDate: item.purchaseDate,
             sellingPrice: parsedSellingPrice,
             expense: parsedExpense,
@@ -1241,8 +1242,11 @@ app.post('/api/calculations/batch', async (req, res) => {
             });
         }
 
+        const unitBuyingPrice = (buyingPrice) =>
+            role === 'owner' ? buyingPrice / 12 : buyingPrice;
         const totals = resolvedEntries.reduce((result, entry) => ({
-            totalBuyingCost: result.totalBuyingCost + entry.buyingPrice * entry.quantity,
+            totalBuyingCost: result.totalBuyingCost +
+                unitBuyingPrice(entry.buyingPrice) * entry.quantity,
             totalSellingRevenue: result.totalSellingRevenue + entry.sellingPrice * entry.quantity,
             totalExpense: result.totalExpense + entry.expense
         }), { totalBuyingCost: 0, totalSellingRevenue: 0, totalExpense: 0 });
@@ -1259,7 +1263,8 @@ app.post('/api/calculations/batch', async (req, res) => {
             role,
             items: resolvedEntries.map(({ itemId, ...entry }) => ({
                 ...(itemId ? { itemId } : {}),
-                ...entry
+                ...entry,
+                buyingPrice: unitBuyingPrice(entry.buyingPrice)
             })),
             ...totals,
             totalCost,
